@@ -5,7 +5,7 @@ const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 app.setName('Tandem');
 let win, client, transport, state, active, stateFile;
-let orchestrate, approvedPlan, normalizeSettings;
+let orchestrate, approvedPlan, normalizeSettings, parsePlan, planTasks;
 let mutation = false;
 let saveQueue = Promise.resolve();
 const empty = () => ({ conversations: [], workspace: '', settings: { web: true, mode: 'normal', workMode: 'chat', write: false } });
@@ -49,8 +49,8 @@ function register() {
     try {
       const deleting = state.conversations.find(c => c.id === id);
       for (const m of deleting?.messages || []) {
-        const checkpointId = m.run?.checkpointId || m.run?.review?.checkpointId;
-        if (checkpointId) await call('workspace_review', { action: 'discard', root: m.run.root || m.run.review.root, snapshotId: checkpointId });
+        const checkpoints = [m.run?.checkpointId || m.run?.review?.checkpointId,...(m.run?.tasks || []).map(t=>t.checkpointId)].filter(Boolean);
+        for(const checkpointId of checkpoints) await call('workspace_review', { action: 'discard', root: m.run.root || m.run.review.root, snapshotId: checkpointId });
       }
       state.conversations = state.conversations.filter(c => c.id !== id); await persist(); return state;
     } finally { mutation = false; }
@@ -107,7 +107,7 @@ function register() {
     if (plan) { settings.workMode = 'chat'; settings.write = true; }
     const root = state.workspace;
     const controller = new AbortController();
-    const run = { root, id: randomUUID(), kind: plan ? 'build' : settings.workMode, status: 'running', startedAt: new Date().toISOString(), stages: [], planId: plan?.id };
+    const run = { tasks: plan ? planTasks(plan).map(t=>({...t,status:'pending',tests:t.checks.map(command=>({command,status:'not_observed'})),commands:[]})) : undefined, root, id: randomUUID(), kind: plan ? 'build' : settings.workMode, status: 'running', startedAt: new Date().toISOString(), stages: [], planId: plan?.id };
     const response = { id: randomUUID(), role: 'assistant', text: '', stages: run.stages, mode: settings.mode, run };
     active = { id, controller };
     if (plan) plan.status = 'building';
@@ -116,6 +116,7 @@ function register() {
     let snapshotId, lastProgressSave = 0;
     try {
       await persist();
+      for(const task of run.tasks || []) broadcast({type:'task',task,runId:run.id,conversationId:id});
       if (settings.write) {
         broadcast({ type: 'activity', text: 'Capturing the starting files for change review', conversationId: id });
         try { snapshotId = (await call('workspace_review', { root, action: 'start' }, controller.signal)).snapshotId; run.checkpointId = snapshotId; await persist(); }
@@ -123,6 +124,14 @@ function register() {
       }
       response.text = await orchestrate({ prompt, messages: previous, root, ...settings, plan, signal: controller.signal, call, emit: e => {
         const event = { ...e, runId: run.id };
+        if(e.type==='task') {
+          const index=run.tasks.findIndex(t=>t.id===e.task.id);
+          const important=index<0 || run.tasks[index].status!==e.task.status || run.tasks[index].checkpointId!==e.task.checkpointId;
+          if(index>=0) run.tasks[index]=e.task; else run.tasks.push(e.task);
+          broadcast({...event,conversationId:id});
+          if(e.task.status!=='running' || Date.now()-lastProgressSave>=1000 || important) {lastProgressSave=Date.now();void persist().catch(()=>{});}
+          return;
+        }
         const index = run.stages.findIndex(s => s.id === e.id);
         if (index < 0) run.stages.push(event); else run.stages[index] = event;
         broadcast({ ...event, conversationId: id });
@@ -130,7 +139,10 @@ function register() {
       } });
       if (controller.signal.aborted) throw new Error('Cancelled');
       run.status = 'complete';
-      if (settings.workMode === 'plan') response.plan = { id: randomUUID(), version: 1 + chat.messages.filter(m => m.plan).length, root, request: prompt, text: response.text, status: 'ready' };
+      if (settings.workMode === 'plan') {
+        const parsed=parsePlan(response.text);response.text=parsed.text;
+        response.plan = { id: randomUUID(), version: 1 + chat.messages.filter(m => m.plan).length, root, request: prompt, text: parsed.text, tasks:parsed.tasks, status: 'ready' };
+      }
       if (plan) plan.status = 'built';
     } catch (e) {
       run.status = controller.signal.aborted ? 'cancelled' : 'failed';
@@ -138,6 +150,7 @@ function register() {
       response.error = true;
       if (plan) plan.status = run.status;
     } finally {
+      for(const task of run.tasks || []) if(task.status==='running') {task.status=run.status==='cancelled'?'cancelled':'interrupted';task.finishedAt=Date.now();}
       for (const stage of run.stages) if (['queued','running'].includes(stage.status)) { stage.status = run.status === 'cancelled' ? 'cancelled' : 'skipped'; stage.finishedAt = Date.now(); }
       if (snapshotId) {
         broadcast({ type: 'activity', text: 'Preparing the file changes for review', conversationId: id });
@@ -180,6 +193,7 @@ app.whenReady().then(async () => {
   const workflow = await import('./workflow.mjs');
   ({ approvedPlan, normalizeSettings } = workflow);
   ({ orchestrate } = await import('./orchestrator.mjs'));
+  ({parsePlan,planTasks}=await import('./tasks.mjs'));
   const { recoverRuns } = workflow;
   state.settings = normalizeSettings(state.settings);
   state.settings.write = false;

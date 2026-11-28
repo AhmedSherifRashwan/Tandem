@@ -20,7 +20,9 @@ let input='';process.stdin.on('data',d=>input+=d);process.stdin.on('end',()=>{
  fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({provider:${JSON.stringify(provider)},write,args:process.argv})+'\\n');
  if(write) fs.appendFileSync('hello.txt','agent addition\\n');
  const text=write?'Updated hello.txt; fixture validation passed.':'## Goal and scope\\nAppend one greeting to hello.txt.\\n## Affected files\\nhello.txt\\n## Ordered tasks\\n1. Preserve existing text.\\n2. Append a greeting.\\n## Acceptance checks\\nCheck the existing text remains and the greeting appears once.\\n## Risks\\nAvoid duplicate greetings.';
- const output=${provider === 'claude' ? "{type:'result',result:text}" : "{type:'item.completed',item:{type:'agent_message',text}}"};
+ const suffix=write?{status:'done',summary:'Updated hello.txt'}:{tasks:[{id:'task-1',title:'Append greeting',description:'Preserve existing text and append one greeting.',dependsOn:[],checks:[]}]};
+ const answer=text+'\\n\\n'+String.fromCharCode(96).repeat(3)+(write?'tandem_result':'tandem_tasks')+'\\n'+JSON.stringify(suffix)+'\\n'+String.fromCharCode(96).repeat(3);
+ const output=${provider === 'claude' ? "{type:'result',result:answer}" : "{type:'item.completed',item:{type:'agent_message',text:answer}}"};
  setTimeout(()=>{ if(write && input.includes('FAIL_BUILD')) process.exit(1); console.log(JSON.stringify(output)); },write && input.includes('SLOW_BUILD')?15000:250);
 });`;
 const env={...process.env};
@@ -69,7 +71,7 @@ try {
   await page.screenshot({path:'test-results/tandem-plan-build.png'});
   // Restore through the UI after a full app/MCP restart.
   await desktop.close(); desktop=null; desktop=await launch(); page=await desktop.firstWindow();
-  await page.waitForSelector('.review-button'); await page.locator('.review-button').last().click();
+  await page.waitForSelector('.message > .review-button'); await page.locator('.message > .review-button').last().click();
   await page.getByRole('checkbox',{name:'Select hello.txt for restore'}).check();
   await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0});});
   await page.getByRole('button',{name:'Restore selected files',exact:false}).click();
@@ -94,9 +96,9 @@ try {
   assert.match(await fs.readFile(path.join(workspace,'hello.txt'),'utf8'),/later user work/);
   await send('SLOW_BUILD: create a new plan version.');
   await page.getByRole('button',{name:'Build this plan',exact:true}).last().click();
-  await expect(page.locator('.working')).toContainText('Workspace execution');
+  await expect(page.locator('.working')).toContainText('Task task-1: Append greeting');
   // Wait for the actual writer, not merely its queued stage.
-  await page.waitForFunction(()=>[...document.querySelectorAll('.working details')].some(d=>d.textContent.includes('Workspace execution') && d.querySelector('.stage-icon.running')));
+  await page.waitForFunction(()=>[...document.querySelectorAll('.working details')].some(d=>d.textContent.includes('Task task-1: Append greeting') && d.querySelector('.stage-icon.running')));
   await new Promise(resolve=>setTimeout(resolve,400));
   await page.getByRole('button',{name:'Stop response'}).click();
   await page.waitForSelector('.working',{state:'detached',timeout:15000});

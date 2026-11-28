@@ -55,3 +55,11 @@ The rebuilt Apple Silicon app passes native streaming checks with isolated CLI f
 A live Codex read-only check delivered three MCP progress updates with public text and tool activity, and left its temporary file unchanged. Claude accepted the streaming invocation but returned its account's weekly usage-limit error; successful live Claude streaming could not be verified. Its successful streaming path is covered with representative CLI event fixtures. Live checks are opt-in (`node scripts/live-stream-check.mjs codex` or `claude`) and consume provider usage.
 
 Streaming reflects the provider CLI's event cadence. It does not expose private reasoning or manufacture token-level events. Display history is bounded and labelled when shortened; a crash may lose the last unsaved progress batch.
+
+## Task-level tracking — 28 November 2026
+
+35 backend tests and seven browser checks pass. New coverage validates bounded plan task data and dependencies, legacy-plan fallback, sequential execution, per-task diffs, exact check-command matching, observed exit codes, missing/failed check evidence, blocked tasks, cancellation, and interrupted-run recovery. Final MCP results include observed command evidence so completion does not depend on progress-notification timing. An agent's success claim alone cannot mark a task with unobserved or failing specified checks done.
+
+The native task fixture uses actual local Node test scripts in a temporary Git workspace. It verifies pending → running → done transitions, passing command output, separate file diffs for two tasks, a deliberately failing check that stops the next task, cancelled tasks, and task history after restart. Provider responses are deterministic CLI fixtures; this is not a live-model benchmark. The fixture preserves earlier workspace edits. The rebuilt Apple Silicon app passes this task workflow, the Plan/Build and selected-file restore workflow, live-output fixture checks, and startup/history/PDF checks.
+
+New plan builds use one Codex writer invocation per task. Task diffs are historical comparisons without task-specific restore controls; selected-file restore remains available from the full run review. No-check completion is labelled agent-reported. Automatic resume and parallel task execution remain future work.

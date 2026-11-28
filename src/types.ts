@@ -1,9 +1,11 @@
+export type TaskSpec = { id: string; title: string; description: string; dependsOn: string[]; checks: string[] };
+export type Task = TaskSpec & { status: string; summary?: string; reportedStatus?: string; tests?: {command: string; status: string; exitCode?: number; output?: string}[]; commands?: AgentActivity[]; commandsTruncated?: boolean; review?: Review; startedAt?: number; finishedAt?: number };
 export type RestoreResult = { path: string; status: string; error?: string; restoredAt?: string };
-export type Review = { checkpointId?: string; root?: string; error?: string; files?: { path: string; status: string; diff: string; omitted: boolean; restorable?: boolean; restoredAt?: string }[]; omitted?: number; truncated?: boolean; note?: string };
-export type Plan = { id: string; version: number; root: string; request: string; text: string; status: string };
-export type Run = { id: string; kind: string; status: string; startedAt: string; finishedAt?: string; stages: Stage[]; review?: Review };
-export type AgentActivity = { id: string; title: string; status: string; output?: string };
-export type Stage = { liveText?: string; activities?: AgentActivity[]; streamTruncated?: boolean; lastOutputAt?: number; id?: string; runId?: string; startedAt?: number; finishedAt?: number; type: string; provider: string; stage: string; status: string; text?: string; conversationId?: string };
+export type Review = { scope?: 'task'; checkpointId?: string; root?: string; error?: string; files?: { path: string; status: string; diff: string; omitted: boolean; restorable?: boolean; restoredAt?: string }[]; omitted?: number; truncated?: boolean; note?: string };
+export type Plan = { tasks?: TaskSpec[]; id: string; version: number; root: string; request: string; text: string; status: string };
+export type Run = { tasks?: Task[]; planId?: string; id: string; kind: string; status: string; startedAt: string; finishedAt?: string; stages: Stage[]; review?: Review };
+export type AgentActivity = { kind?: string; command?: string; exitCode?: number; id: string; title: string; status: string; output?: string };
+export type Stage = { task?: Task; liveText?: string; activities?: AgentActivity[]; streamTruncated?: boolean; lastOutputAt?: number; id?: string; runId?: string; startedAt?: number; finishedAt?: number; type: string; provider: string; stage: string; status: string; text?: string; conversationId?: string };
 export type Message = { id: string; role: 'user' | 'assistant'; text: string; stages?: Stage[]; mode?: string; error?: boolean; plan?: Plan; run?: Run };
 export type Chat = { id: string; title: string; created: string; messages: Message[] };
 export type Settings = { web: boolean; write: boolean; workMode?: 'chat' | 'plan'; mode: 'normal' | 'deep' };

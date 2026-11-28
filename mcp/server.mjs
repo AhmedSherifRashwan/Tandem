@@ -25,15 +25,21 @@ tool('agent_generate', { provider: z.enum(['claude', 'codex']), prompt: z.string
   const cwd = await within(args.root);
   if (args.write && args.provider !== 'codex') throw new Error('Only Codex is the workspace writer.');
   const progress = progressStream(context);
+  const commands = new Map(); let commandsTruncated = false;
   let r;
-  try { r = await runProcess(process.env[`TANDEM_${args.provider.toUpperCase()}_BIN`] || process.env[`NEXUS_${args.provider.toUpperCase()}_BIN`] || args.provider, agentArgs(args.provider, args), { cwd, input: args.prompt, signal: context.signal, onLine: createStream(args.provider, progress.update) }); }
+  try { r = await runProcess(process.env[`TANDEM_${args.provider.toUpperCase()}_BIN`] || process.env[`NEXUS_${args.provider.toUpperCase()}_BIN`] || args.provider, agentArgs(args.provider, args), { cwd, input: args.prompt, signal: context.signal, onLine: createStream(args.provider, update => {
+    for(const activity of update.activities) if(activity.kind==='command') {
+      if(commands.has(activity.id) || commands.size<100) commands.set(activity.id,activity); else commandsTruncated=true;
+    }
+    progress.update(update);
+  }) }); }
   finally { await progress.close(); }
   if (r.code !== 0) {
     let detail = 'CLI exited without a structured error. Check its installation and authentication.';
     try { extractAnswer(args.provider, r.stdout); } catch (error) { if (!error.message.includes('returned no answer')) detail = error.message; }
     throw new Error(`${args.provider} exited ${r.code}: ${detail}`);
   }
-  return { text: extractAnswer(args.provider, r.stdout) };
+  return { text: extractAnswer(args.provider, r.stdout), commands:[...commands.values()], commandsTruncated };
 });
 tool('workspace_list', { root, directory: z.string().default('.') }, async ({ root, directory }) => {
   const dir = await within(root, directory);

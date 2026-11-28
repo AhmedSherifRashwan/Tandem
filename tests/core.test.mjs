@@ -25,7 +25,7 @@ test('process cancellation stops a long-running command', async () => {
 });
 function harness(options = {}) {
  const calls = [], events = []; let writers = 0, maxWriters = 0;
- const args = { prompt: 'Build a feature', messages: [], root: '/tmp', mode: 'normal', web: false, write: false, signal: new AbortController().signal, emit: e => events.push(e), call: async (name, input) => { calls.push(input); if (options.fail?.includes(input.provider)) throw new Error('Unavailable'); if(input.write) { writers++; maxWriters = Math.max(writers,maxWriters); } await Promise.resolve(); if(input.write) writers--; return {text:`${input.provider} answer`}; }, ...options };
+ const args = { prompt: 'Build a feature', messages: [], root: '/tmp', mode: 'normal', web: false, write: false, signal: new AbortController().signal, emit: e => events.push(e), call: async (name, input) => { calls.push(input); if (options.fail?.includes(input.provider)) throw new Error('Unavailable'); if(input.write) { writers++; maxWriters = Math.max(writers,maxWriters); } await Promise.resolve(); if(input.write) writers--; return {text:options.plan && input.write ? '```tandem_result\n{"status":"done","summary":"Completed fixture task"}\n```' : `${input.provider} answer`}; }, ...options };
  return { calls, events, args, maxWriters: () => maxWriters };
 }
 test('normal consults both models then synthesizes without write access', async () => {

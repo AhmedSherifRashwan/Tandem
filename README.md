@@ -24,6 +24,7 @@ The app runs on your Mac, keeps its own chat history locally, and connects to th
 - **Review each run.** Inspect added, modified and deleted files against the starting workspace, including pre-existing uncommitted edits.
 - **Restore selected files.** Undo supported file changes from a run while preserving earlier edits. Files changed afterward are skipped instead of overwritten.
 - **Go deeper.** Let Codex critique the drafts and Claude revise the answer before synthesis.
+- **Track plan tasks.** Follow pending/running/done task cards, inspect each task’s changes, and see test commands with observed exit codes.
 - **Keep the evidence.** Expand completed collaboration stages to inspect each agent's output.
 - **Work in a folder.** Browse files, edit text, inspect Git diffs, and let Codex implement requested changes.
 - **Run local commands.** Review the exact command in a native confirmation dialog before execution.
@@ -106,17 +107,30 @@ Restore requires the run's original workspace and is blocked during another work
 
 Checkpoints live in `~/Library/Application Support/Tandem/checkpoints/` with private directory/file permissions. They contain original and ending file contents, survive app restarts, and consume local disk space. Completed checkpoints retain only changed files. Deleting a conversation removes its linked checkpoints. Old runs that predate checkpoint storage cannot be restored. An interrupted run without a completed end-state snapshot remains review-only. File restore cannot undo commands, database changes, network requests, or other external side effects.
 
+### Track plan tasks
+
+New plans include 1–12 ordered tasks, with scope, dependencies and up to eight exact check commands per task. Expand **Planned tasks** before choosing Build to review that scope and those checks. Build runs one Codex writer at a time, one task per invocation. Existing plans without task data remain usable as a single legacy task; revise them for a more detailed breakdown.
+
+The **Task progress** panel shows pending, running and done, plus blocked, failed, needs review, cancelled or interrupted when applicable. Each task keeps its summary, observed commands, check results and a **Review task changes** button. Task diffs compare the workspace immediately before and after that task, including concurrent external edits. They are historical comparisons; use the full run review for selected-file restore.
+
+A task becomes done only when the agent reports completion and all specified check commands have observed zero exit codes. No-check tasks explicitly show that completion is agent-reported and still requires review. A failed check or missing/mismatched command evidence produces **needs review**, even if the agent claims success. Test output is bounded, and an exit code is evidence about that command—not independent proof that every acceptance criterion is satisfied.
+
+Check matching accepts exact commands and simple shell wrappers. Compound or differently spelled invocations may remain **not observed**; the command log lets you inspect what actually ran. Commands are executed by Codex within its existing workspace sandbox; Tandem does not automatically run plan commands through the unrestricted Terminal tool. The command log retains up to 100 commands per task.
+
+Build stops at the first unsuccessful task and leaves the rest pending. Stopping a run retains completed tasks and marks the active task cancelled. Restarting after an interrupted run marks only the active task interrupted; it never replays writes. Task history survives restart. There is no automatic resume or parallel task execution in this release; revise the plan to account for completed work before another attempt.
+
 ## How the modes work
 
 | Mode | Workflow | Typical model calls |
 | --- | --- | ---: |
 | Normal | Claude + Codex independently → unified response | 3 |
 | Deep reasoning | Independent answers → Codex cross-review → Claude revision → unified response | 5 |
-| Workspace changes enabled | Adds one Codex execution pass before final synthesis | +1 |
+| Chat with workspace changes enabled | Adds one Codex execution pass before final synthesis | +1 |
+| Build an approved plan | Executes each task separately before synthesis | +N tasks |
 
 Independent answers run concurrently. The remaining phases run in order. Synthesis uses Claude when its initial response succeeds, otherwise the available Codex response.
 
-**One writer:** consultation, cross-review, revision, and synthesis are read-only. When workspace changes are enabled, only the Codex execution pass receives `workspace-write`. This avoids two agents editing the same files at once. Write permission resets when the app restarts.
+**One writer:** consultation, cross-review, revision, and synthesis are read-only. When workspace changes are enabled, only the Codex execution passes receive `workspace-write`. This avoids two agents editing the same files at once. Write permission resets when the app restarts.
 
 **Visible collaboration:** stages contain the agents' task outputs, critiques, and conclusions—not hidden chain of thought. Response text and selected tool activity stream through MCP progress notifications, separately for each agent and stage. Completed responses replace provisional text; failed or stopped stages retain their last received partial output.
 
@@ -241,6 +255,7 @@ npm run desktop
 | `npm test` | Backend, orchestration, filesystem and real MCP-transport tests. No model accounts required. |
 | `npm run test:ui` | Browser interaction/layout checks. Requires Google Chrome. |
 | `npm run test:desktop` | Native launch, MCP startup, temporary chat history and PDF checks. |
+| `npm run test:tasks` | Native task lifecycle, real local test exits, per-task diffs, failure stopping, cancellation and restart with fixtures. |
 | `npm run test:stream` | Native streaming checks with isolated CLI fixtures, concurrent providers, cancellation, failure and restart. |
 | `npm run test:plan` | Native Plan/Build workflow with isolated CLI fixtures, actual file changes, failure, cancellation, restart, selected restore and later-edit conflicts. |
 | `npm run test:agents` | Live MCP requests to both providers; consumes account usage. |
@@ -279,7 +294,7 @@ Native smoke tests use temporary histories and workspaces. CI runs the build and
 
 ## Roadmap
 
-Plan mode, live per-agent output, per-run change review, and selected-file restore are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, isolated parallel workspaces, and task-level execution tracking. Those remaining items are proposals.
+Plan mode, task-level tracking, live per-agent output, per-run change review, and selected-file restore are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, isolated parallel workspaces, and explicit resume controls. Those remaining items are proposals.
 
 See [the brand assets and usage notes](docs/brand.md) for the Tandem logo and Mac icon.
 

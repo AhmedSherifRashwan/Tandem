@@ -11,10 +11,10 @@ export function createStream(provider, emit) {
   messages.set(id,value.slice(-limit));
   while(messages.size>100) {messages.delete(messages.keys().next().value);truncated=true;}
  }
- function activity(id,title,status,output) {
+ function activity(id,title,status,output,extra={}) {
   const text=clean(output);
   if(text.length>12000) truncated=true;
-  activities.set(id,{id,title:clean(title).slice(0,1000),status,output:text.slice(-12000)});
+  activities.set(id,{id,title:clean(title).slice(0,1000),status,output:text.slice(-12000),...extra});
   while(activities.size>30) {activities.delete(activities.keys().next().value);truncated=true;}
  }
  function snapshot() {
@@ -57,7 +57,7 @@ export function createStream(provider, emit) {
    if(!item || typeof item.id!=='string') return;
    const status=item.status==='failed' ? 'failed' : event.type==='item.completed' ? 'complete' : 'running';
    if(item.type==='agent_message') {message(item.id,item.text);changed=true;}
-   if(item.type==='command_execution') {activity(item.id,`Command · ${item.command || ''}${Number.isInteger(item.exit_code)?` · exit ${item.exit_code}`:''}`,status,item.aggregated_output);changed=true;}
+   if(item.type==='command_execution') {activity(item.id,`Command · ${item.command || ''}${Number.isInteger(item.exit_code)?` · exit ${item.exit_code}`:''}`,status,item.aggregated_output,{kind:'command',command:clean(item.command).slice(0,4000),exitCode:Number.isInteger(item.exit_code)?item.exit_code:undefined});changed=true;}
    if(item.type==='file_change') {activity(item.id,'File changes',status,(item.changes || []).map(c=>`${c.kind}: ${c.path}`).join('\n'));changed=true;}
    if(item.type==='web_search') {activity(item.id,`Web search · ${item.query || ''}`,status);changed=true;}
    if(item.type==='mcp_tool_call') {activity(item.id,`Tool · ${item.server || ''}/${item.tool || ''}`,status);changed=true;}
