@@ -3,8 +3,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { capture, compare } from './review.mjs';
+import { capture } from './review.mjs';
+import { Checkpoints } from './checkpoints.mjs';
 import { createPatch } from 'diff';
 import { within, runProcess, extractAnswer, agentArgs, terminateProcesses, waitForProcesses } from './core.mjs';
 
@@ -61,19 +61,25 @@ tool('workspace_diff', { root }, async ({ root }, context) => {
   if (status.code) throw new Error('This folder is not a Git repository. Manual edits still show their saved diff.');
   return { diff: diff.stdout, status: status.stdout };
 });
-const baselines = new Map();
-tool('workspace_review', { root, action: z.enum(['start','finish']), snapshotId: z.string().optional() }, async ({root, action, snapshotId}) => {
+const checkpoints = new Checkpoints(process.env.TANDEM_CHECKPOINT_DIR);
+tool('workspace_review', { root, action: z.enum(['start','finish','discard']), snapshotId: z.string().optional() }, async ({root, action, snapshotId}) => {
+ if (action === 'discard') {
+  let record;
+  try { record = await checkpoints.read(snapshotId); } catch(e) { if(e.message.startsWith('Checkpoint unavailable')) return {discarded:false}; throw e; }
+  if(record.before.root !== root) throw new Error('Checkpoint belongs to a different workspace.');
+  await checkpoints.discard(snapshotId); return { discarded: true };
+ }
  const canonical = await within(root);
  if (action === 'start') {
   const snapshot = await capture(canonical);
-  if (baselines.size >= 4) baselines.delete(baselines.keys().next().value);
-  const id = randomUUID(); baselines.set(id, snapshot);
-  return { snapshotId: id, omitted: snapshot.omitted };
+  return { snapshotId: await checkpoints.start(snapshot), omitted: snapshot.omitted };
  }
- const before = baselines.get(snapshotId);
- if (!before || before.root !== canonical) throw new Error('Review baseline is unavailable for this workspace.');
- try { await waitForProcesses(); return compare(before, await capture(canonical)); }
- finally { baselines.delete(snapshotId); }
+ await waitForProcesses();
+ return checkpoints.finish(snapshotId, await capture(canonical));
+});
+tool('workspace_restore', { root, snapshotId: z.string(), files: z.array(z.string()).min(1).max(4000) }, async ({root,snapshotId,files}) => {
+ await waitForProcesses();
+ return checkpoints.restore(snapshotId,root,files);
 });
 tool('workspace_command', { root, command: z.string().min(1).max(10000) }, async ({ root, command }, context) => {
   const cwd = await within(root);

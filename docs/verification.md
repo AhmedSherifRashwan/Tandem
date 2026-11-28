@@ -37,3 +37,11 @@ The roadmap is research and a proposal only; no plan mode or additional agent-te
 - Live planning completed with Codex and the disclosed single-provider fallback; the test workspace stayed unchanged and the plan persisted across restart. Full live dual-provider validation is blocked by Claude's weekly usage limit (`usage_limit_reached`). A stricter test correctly rejects this as full two-provider success. No live build was performed.
 
 Run review is bounded and Git-based. It does not provide undo, exclusive attribution of concurrent changes, token streaming, or task-level execution tracking. Interrupted runs retain their recorded stages but may lack a final diff; users must inspect the current working tree. Existing source-build signing/notarization limitations remain.
+
+## Selected-file restore — 28 November 2026
+
+22 backend tests and seven browser checks pass. Restore regressions cover pre-existing staged, unstaged and untracked work; modified, deleted and newly added files; preserved permission bits; unchanged Git index and unselected files; later-edit conflicts; recreated files; symlink parents; ignored files newly exposed by ignore changes; binary/invalid UTF-8 exclusions; workspace/path validation; durable checkpoints; and repeat restores that leave subsequent edits untouched.
+
+The rebuilt Apple Silicon app passes startup, MCP discovery, history, preview resizing and PDF export. Its native Plan/Build fixture test now restarts the app and MCP process before selecting a file for restore. It verifies cancellation of the confirmation, successful restoration to the exact pre-run text, the disabled restored checkbox, conflict feedback after later user edits, and removal of linked checkpoints when deleting the test conversation. All tests use temporary workspaces and history. No live model calls are needed for this filesystem feature.
+
+Restore is per-file, with current-content and permission checks. It does not merge later edits or undo external side effects. Concurrent external writers should be paused. Old runs and interrupted runs without a complete checkpoint cannot be restored automatically.

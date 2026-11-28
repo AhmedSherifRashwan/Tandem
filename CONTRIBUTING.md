@@ -21,6 +21,7 @@ Preserve these boundaries:
 - Plan mode stays read-only. Build resolves a saved plan ID and version in the main process, never a renderer-supplied plan body.
 - Only the explicit execution phase can give Codex workspace write access.
 - The renderer remains isolated from Node.js and unrestricted IPC.
+- Restore must use saved checkpoint content, reject later file edits, and leave Git staging and unselected files alone. Add regression coverage for any changes to this path.
 - Provider failures, incomplete work, and missing authentication stay visible to the user.
 - Conversation history, credentials, `.env` files, private prompts, and local build artifacts must not be committed.
 

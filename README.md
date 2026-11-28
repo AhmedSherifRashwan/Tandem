@@ -22,6 +22,7 @@ The app runs on your Mac, keeps its own chat history locally, and connects to th
 - **Plan before building.** Generate a versioned, read-only implementation plan. Revise it, then explicitly choose **Build this plan**.
 - **Follow progress.** See queued/running/completed stages, elapsed time, errors and cancellation. Outcomes persist in conversation history.
 - **Review each run.** Inspect added, modified and deleted files against the starting workspace, including pre-existing uncommitted edits.
+- **Restore selected files.** Undo supported file changes from a run while preserving earlier edits. Files changed afterward are skipped instead of overwritten.
 - **Go deeper.** Let Codex critique the drafts and Claude revise the answer before synthesis.
 - **Keep the evidence.** Expand completed collaboration stages to inspect each agent's output.
 - **Work in a folder.** Browse files, edit text, inspect Git diffs, and let Codex implement requested changes.
@@ -93,7 +94,17 @@ The app bundle is written to `release/tandem/mac-arm64/Tandem.app` on Apple Sili
 
 Plan mode forces `write: false` at orchestration and rejects Plan+write requests at MCP. Claude receives only read/search tools; Codex runs in its read-only CLI sandbox with approval escalation disabled. The desktop also blocks manual file saves and Terminal commands while Plan is selected. Codex can use sandboxed read commands to inspect a project; this is not a promise that no subprocess runs. Provider-managed policies still apply.
 
-Run reviews use a temporary in-memory baseline through MCP and persist the resulting diff with the response. They include tracked and non-ignored untracked files, preserve pre-existing changes, and do not modify Git's index. Reviews also include concurrent external edits; they cannot attribute every change exclusively to an agent. Limits: 4,000 files, 1 MB per text file, 16 MB baseline content, and 1 MB of displayed patches. Ignored files are excluded; binary, symlink, unreadable, and oversized content is flagged as omitted. Non-Git folders and interrupted runs may have no baseline. Review availability does not block execution, and unavailable reviews are shown explicitly. These are file comparisons, **not restore points or an Apply/Undo workflow**.
+Run reviews save a private local checkpoint through MCP and persist the resulting diff with the response. They include tracked and non-ignored untracked files, preserve pre-existing changes, and do not modify Git's index. Reviews also include concurrent external edits; they cannot attribute every change exclusively to an agent. Limits: 4,000 files, 1 MB per text file, 16 MB baseline content, and 1 MB of displayed patches. Ignored files are excluded; binary, symlink, unreadable, and oversized content is flagged as omitted. Non-Git folders and interrupted runs may have no baseline. Review availability does not block execution, and unavailable reviews are shown explicitly. Selected-file restore is available for supported text files in new completed checkpoints. There is no automatic restore for older runs, incomplete checkpoints, or unsupported content.
+
+### Restore selected files
+
+Open **Review this run’s changes**, select the file checkboxes, and click **Restore selected files**. The confirmation lists the selected operations. Restoring a modified or deleted file brings back its exact pre-run text and ordinary permission bits; restoring a newly added file removes it. The restored working-tree content includes your earlier unstaged edits. Staged content stays in the unchanged Git index, and unselected files are untouched.
+
+Before restoring each file, Tandem compares its current content and permissions with the saved end-of-run state. Files changed afterward, recreated deleted files, and symlink replacements are skipped with a conflict message. Other eligible selected files can still restore. There is no force-overwrite option or automatic merge of later edits. Save or discard unsaved editor changes first and pause external writers during restore; this is a per-file operation, not an atomic transaction across the whole workspace.
+
+Restore requires the run's original workspace and is blocked during another workspace operation. It is an explicitly confirmed action, including while the composer is in Plan mode. Files with missing, oversized, binary, invalid UTF-8, symlink, or protected-path snapshots cannot be restored. Files excluded at the start cannot be treated as newly added files and deleted. The history diff remains a record of the run; restored files get a **restored** label.
+
+Checkpoints live in `~/Library/Application Support/Tandem/checkpoints/` with private directory/file permissions. They contain original and ending file contents, survive app restarts, and consume local disk space. Completed checkpoints retain only changed files. Deleting a conversation removes its linked checkpoints. Old runs that predate checkpoint storage cannot be restored. An interrupted run without a completed end-state snapshot remains review-only. File restore cannot undo commands, database changes, network requests, or other external side effects.
 
 ## How the modes work
 
@@ -163,7 +174,8 @@ This project does not connect to the ChatGPT or Claude desktop applications, imp
 | `workspace_read` | Read a bounded text file. |
 | `workspace_write` | Save an existing file with a stale-content check and return a diff. |
 | `workspace_diff` | Read Git changes and working-tree status. |
-| `workspace_review` | Capture a bounded pre-run baseline and compare files after execution. |
+| `workspace_review` | Save a bounded checkpoint, compare files after execution, and discard linked checkpoints when deleting history. |
+| `workspace_restore` | Restore selected checkpoint files after current-state checks. The desktop supplies explicit confirmation. |
 | `workspace_command` | Execute a local command. The desktop client supplies the confirmation step. |
 
 The server uses trusted local stdio; it is not designed to be exposed as a network service. A different MCP client must implement its own user-approval policy for command execution.
@@ -217,7 +229,7 @@ npm run desktop
 | `npm test` | Backend, orchestration, filesystem and real MCP-transport tests. No model accounts required. |
 | `npm run test:ui` | Browser interaction/layout checks. Requires Google Chrome. |
 | `npm run test:desktop` | Native launch, MCP startup, temporary chat history and PDF checks. |
-| `npm run test:plan` | Native Plan/Build workflow with isolated CLI fixtures, actual file changes, failure, cancellation and restart. |
+| `npm run test:plan` | Native Plan/Build workflow with isolated CLI fixtures, actual file changes, failure, cancellation, restart, selected restore and later-edit conflicts. |
 | `npm run test:agents` | Live MCP requests to both providers; consumes account usage. |
 | `npm run package` | Build an unsigned macOS app bundle. |
 
@@ -254,7 +266,7 @@ Native smoke tests use temporary histories and workspaces. CI runs the build and
 
 ## Roadmap
 
-Plan mode, stage progress, and per-run change review are implemented. [Read the remaining roadmap](docs/roadmap.md): selected-file restore, role-based teams, isolated parallel workspaces, and richer streaming progress. Those remaining items are proposals.
+Plan mode, stage progress, per-run change review, and selected-file restore are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, isolated parallel workspaces, and richer streaming progress. Those remaining items are proposals.
 
 See [the brand assets and usage notes](docs/brand.md) for the Tandem logo and Mac icon.
 

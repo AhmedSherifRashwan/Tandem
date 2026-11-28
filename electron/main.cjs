@@ -6,6 +6,7 @@ const { randomUUID } = require('node:crypto');
 app.setName('Tandem');
 let win, client, transport, state, active, stateFile;
 let orchestrate, approvedPlan, normalizeSettings;
+let mutation = false;
 let saveQueue = Promise.resolve();
 const empty = () => ({ conversations: [], workspace: '', settings: { web: true, mode: 'normal', workMode: 'chat', write: false } });
 async function persist() {
@@ -25,7 +26,7 @@ async function connect() {
   const paths = [path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || ''];
   try { const versions = await fs.readdir(path.join(os.homedir(), '.nvm/versions/node')); paths.unshift(...versions.sort((a,b) => b.localeCompare(a, undefined, { numeric: true })).map(v => path.join(os.homedir(), '.nvm/versions/node', v, 'bin'))); } catch {}
   const env = Object.fromEntries(Object.entries(process.env).filter(([,v]) => typeof v === 'string'));
-  transport = new StdioClientTransport({ command: process.execPath, args: [path.join(__dirname, '../mcp/server.mjs')], env: { ...env, ELECTRON_RUN_AS_NODE: '1', PATH: paths.join(path.delimiter) }, stderr: 'pipe' });
+  transport = new StdioClientTransport({ command: process.execPath, args: [path.join(__dirname, '../mcp/server.mjs')], env: { ...env, ELECTRON_RUN_AS_NODE: '1', TANDEM_CHECKPOINT_DIR: path.join(app.getPath('userData'), 'checkpoints'), PATH: paths.join(path.delimiter) }, stderr: 'pipe' });
   client = new Client({ name: 'tandem-desktop', version: '0.1.0' });
   await client.connect(transport);
   await client.listTools();
@@ -39,24 +40,58 @@ function register() {
   handle('state', () => state);
   handle('status', () => call('agent_status', {}));
   handle('new', async () => { const chat = { id: randomUUID(), title: 'New conversation', created: new Date().toISOString(), messages: [] }; state.conversations.unshift(chat); await persist(); return chat; });
-  handle('delete', async id => { if (active?.id === id) throw new Error('Stop this conversation before deleting it.'); state.conversations = state.conversations.filter(c => c.id !== id); await persist(); return state; });
-  handle('settings', async settings => { if (active) throw new Error('Wait for this run to finish before changing modes.'); state.settings = normalizeSettings(settings); await persist(); return state.settings; });
-  handle('folder', async () => { if (active) throw new Error('Stop the current task before changing folders.'); const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a trusted workspace' }); if (!result.canceled) { state.workspace = await fs.realpath(result.filePaths[0]); await persist(); } return state.workspace; });
+  handle('delete', async id => {
+    if (mutation || active?.id === id) throw new Error('Stop this conversation before deleting it.');
+    mutation = true;
+    try {
+      const deleting = state.conversations.find(c => c.id === id);
+      for (const m of deleting?.messages || []) {
+        const checkpointId = m.run?.checkpointId || m.run?.review?.checkpointId;
+        if (checkpointId) await call('workspace_review', { action: 'discard', root: m.run.root || m.run.review.root, snapshotId: checkpointId });
+      }
+      state.conversations = state.conversations.filter(c => c.id !== id); await persist(); return state;
+    } finally { mutation = false; }
+  });
+  handle('settings', async settings => { if (active || mutation) throw new Error('Wait for this run to finish before changing modes.'); state.settings = normalizeSettings(settings); await persist(); return state.settings; });
+  handle('folder', async () => { if (active || mutation) throw new Error('Stop the current task before changing folders.'); const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a trusted workspace' }); if (!result.canceled) { state.workspace = await fs.realpath(result.filePaths[0]); await persist(); } return state.workspace; });
   handle('reveal', () => { if (state.workspace) shell.showItemInFolder(state.workspace); });
   handle('workspace', async (tool, args = {}) => {
     if (!['workspace_list','workspace_read','workspace_write','workspace_diff','workspace_command'].includes(tool)) throw new Error('Unsupported tool');
     if (!state.workspace) throw new Error('Open a workspace folder first.');
     if (state.settings.workMode === 'plan' && ['workspace_write','workspace_command'].includes(tool)) throw new Error('Plan mode is read-only. Switch to Chat to edit files or run a command.');
     if (active && ['workspace_write','workspace_command'].includes(tool)) throw new Error('Wait for the agent task to finish before changing workspace files.');
+    const writes = ['workspace_write','workspace_command'].includes(tool);
+    if (writes && mutation) throw new Error('Another workspace operation is running.');
+    if (writes) mutation = true;
+    try {
     if (tool === 'workspace_command') {
       const approval = await dialog.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Run command'], defaultId: 0, cancelId: 0, message: 'Run this local command?', detail: `${args.command}\n\nWorking folder: ${state.workspace}\nCommands run with your Mac user permissions.` });
       if (approval.response !== 1) throw new Error('Command cancelled.');
     }
-    return call(tool, { ...args, root: state.workspace });
+    return await call(tool, { ...args, root: state.workspace });
+    } finally { if (writes) mutation = false; }
+  });
+  handle('restore', async ({ checkpointId, files }) => {
+    if (active || mutation) throw new Error('Wait for the current workspace operation to finish.');
+    const message = state.conversations.flatMap(c => c.messages).find(m => m.run?.review?.checkpointId === checkpointId);
+    const review = message?.run?.review;
+    if (!review || review.root !== state.workspace) throw new Error('Open this run’s original workspace before restoring.');
+    if (!Array.isArray(files) || !files.length || files.some(name => !review.files.some(f => f.path === name && f.restorable))) throw new Error('Select supported files from this run.');
+    mutation = true;
+    try {
+      const approval = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancel','Restore selected files'], defaultId: 0, cancelId: 0,
+        message: `Restore ${files.length} selected file(s) to their pre-run state?`,
+        detail: `${files.map(name => `${review.files.find(f => f.path === name).status === 'added' ? 'Remove added file' : 'Restore prior content'}: ${name}`).join('\n')}\n\nEarlier edits are preserved. Files changed after the run are skipped. Git staging is unchanged. This does not undo commands or external side effects.` });
+      if (approval.response !== 1) return { state, results: [], cancelled: true };
+      const result = await call('workspace_restore', { root: review.root, snapshotId: checkpointId, files });
+      for (const item of result.results) { const file = review.files.find(f => f.path === item.path); if (item.status === 'restored') file.restoredAt = item.restoredAt; }
+      await persist();
+      return { state, ...result };
+    } finally { mutation = false; }
   });
   handle('stop', () => active?.controller.abort());
   handle('send', async ({ id, prompt, planId }) => {
-    if (active) throw new Error('Another response is running.');
+    if (active || mutation) throw new Error('Another workspace operation is running.');
     const chat = state.conversations.find(c => c.id === id);
     if (!chat) throw new Error('Conversation not found.');
     if (!state.workspace) throw new Error('Open a trusted workspace folder first.');
@@ -69,7 +104,7 @@ function register() {
     if (plan) { settings.workMode = 'chat'; settings.write = true; }
     const root = state.workspace;
     const controller = new AbortController();
-    const run = { id: randomUUID(), kind: plan ? 'build' : settings.workMode, status: 'running', startedAt: new Date().toISOString(), stages: [], planId: plan?.id };
+    const run = { root, id: randomUUID(), kind: plan ? 'build' : settings.workMode, status: 'running', startedAt: new Date().toISOString(), stages: [], planId: plan?.id };
     const response = { id: randomUUID(), role: 'assistant', text: '', stages: run.stages, mode: settings.mode, run };
     active = { id, controller };
     if (plan) plan.status = 'building';
@@ -80,7 +115,7 @@ function register() {
       await persist();
       if (settings.write) {
         broadcast({ type: 'activity', text: 'Capturing the starting files for change review', conversationId: id });
-        try { snapshotId = (await call('workspace_review', { root, action: 'start' }, controller.signal)).snapshotId; }
+        try { snapshotId = (await call('workspace_review', { root, action: 'start' }, controller.signal)).snapshotId; run.checkpointId = snapshotId; await persist(); }
         catch (e) { run.review = { root, error: e.message }; }
       }
       response.text = await orchestrate({ prompt, messages: previous, root, ...settings, plan, signal: controller.signal, call, emit: e => {

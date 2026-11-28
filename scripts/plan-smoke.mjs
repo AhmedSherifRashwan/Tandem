@@ -67,12 +67,31 @@ try {
   assert.match(replay,/already been started/);
   await fs.mkdir('test-results',{recursive:true});
   await page.screenshot({path:'test-results/tandem-plan-build.png'});
+  // Restore through the UI after a full app/MCP restart.
+  await desktop.close(); desktop=null; desktop=await launch(); page=await desktop.firstWindow();
+  await page.waitForSelector('.review-button'); await page.locator('.review-button').last().click();
+  await page.getByRole('checkbox',{name:'Select hello.txt for restore'}).check();
+  await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0});});
+  await page.getByRole('button',{name:'Restore selected files',exact:false}).click();
+  await expect(page.getByRole('button',{name:'Restore selected files',exact:false})).toBeEnabled();
+  assert.match(await fs.readFile(path.join(workspace,'hello.txt'),'utf8'),/agent addition/);
+  await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});
+  await page.getByRole('button',{name:'Restore selected files',exact:false}).click();
+  await expect(page.locator('.restore-results')).toContainText('Restored to pre-run state');
+  assert.equal(await fs.readFile(path.join(workspace,'hello.txt'),'utf8'),'user work before run\n');
+  await expect(page.getByRole('checkbox',{name:'Select hello.txt for restore'})).toBeDisabled();
+  await page.screenshot({path:'test-results/tandem-restore.png'});
   await send('FAIL_BUILD: create a new plan version.');
   await page.getByRole('button',{name:'Build this plan',exact:true}).last().click();
   await page.waitForSelector('.working',{state:'detached',timeout:30000});
   state=await page.evaluate(()=>window.tandem.state());
   assert.equal(state.conversations[0].messages.at(-1).run.status,'failed');
   assert.ok(state.conversations[0].messages.at(-1).run.review.files.length);
+  await fs.appendFile(path.join(workspace,'hello.txt'),'later user work\n');
+  await page.getByRole('checkbox',{name:'Select hello.txt for restore'}).check();
+  await page.getByRole('button',{name:'Restore selected files',exact:false}).click();
+  await expect(page.locator('.restore-results')).toContainText('Later edits were left untouched');
+  assert.match(await fs.readFile(path.join(workspace,'hello.txt'),'utf8'),/later user work/);
   await send('SLOW_BUILD: create a new plan version.');
   await page.getByRole('button',{name:'Build this plan',exact:true}).last().click();
   await expect(page.locator('.working')).toContainText('Workspace execution');
@@ -90,5 +109,6 @@ try {
  const restored=await page.evaluate(()=>window.tandem.state());
  assert.equal(restored.conversations[0].messages.length,state.conversations[0].messages.length);
  assert.equal(restored.conversations[0].messages.at(-1).run.status,state.conversations[0].messages.at(-1).run.status);
- console.log(live?'Live read-only Plan passed: both providers, saved plan, unchanged workspace, restart.':'Plan/build desktop workflow passed: MCP permission denial, versions, progress, actual file diff, replay rejection, failure/cancellation reviews, restart.');
+ if(!live) {await page.evaluate(id=>window.tandem.deleteChat(id),restored.conversations[0].id); assert.equal((await fs.readdir(path.join(temp,'checkpoints'))).length,0);}
+ console.log(live?'Live read-only Plan passed: both providers, saved plan, unchanged workspace, restart.':'Plan/build desktop workflow passed: MCP permission denial, versions, progress, actual file diff, replay rejection, failure/cancellation reviews, restart, confirmed selected restore, later-edit conflicts, checkpoint cleanup.');
 } finally {if(desktop)await desktop.close();await fs.rm(temp,{recursive:true,force:true});}

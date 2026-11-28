@@ -21,12 +21,14 @@ export async function capture(root) {
    }
    await within(cwd, name);
    const bytes = await fs.readFile(target); budget -= bytes.length;
-   const binary = bytes.includes(0);
-   entries[name] = { hash: createHash('sha256').update(bytes).update(String(stat.mode)).digest('hex'), text: binary ? undefined : bytes.toString('utf8'), omitted: binary };
+   const binary = bytes.includes(0) || !Buffer.from(bytes.toString('utf8')).equals(bytes);
+   entries[name] = { hash: createHash('sha256').update(bytes).update(String(stat.mode)).digest('hex'), mode: stat.mode, text: binary ? undefined : bytes.toString('utf8'), omitted: binary };
    if (binary) omitted++;
   } catch (e) { if (e.code !== 'ENOENT') { entries[name] = {hash:'unreadable',omitted:true}; omitted++; } }
  }
- return { root: cwd, entries, omitted, capturedAt: new Date().toISOString() };
+ const ignored = await runProcess('git', ['-c','core.fsmonitor=false','ls-files','-z','--others','--ignored','--exclude-standard','--directory','--','.'], {cwd, timeout:20000});
+ if (ignored.code) throw new Error('Could not identify excluded files for a safe checkpoint.');
+ return { root: cwd, entries, excluded: ignored.stdout.split('\0').filter(Boolean), omitted, capturedAt: new Date().toISOString() };
 }
 export function compare(before, after) {
  const files = []; let budget = 1_000_000; let truncated = false;
@@ -39,5 +41,5 @@ export function compare(before, after) {
   if (diff.length > budget) { diff = ''; truncated = true; } else budget -= diff.length;
   files.push({ path: name, status, diff, omitted });
  }
- return { root: before.root, files, omitted: Math.max(before.omitted, after.omitted), truncated, capturedAt: after.capturedAt, note: 'Compared with the start of this run. Includes concurrent external edits. Ignored files are excluded; binary, large, symlink and unreadable content may be omitted. This is a review, not an undo checkpoint.' };
+ return { root: before.root, files, omitted: Math.max(before.omitted, after.omitted), truncated, capturedAt: after.capturedAt, note: 'Compared with the start of this run. Includes concurrent external edits. Ignored files are excluded; binary, large, symlink and unreadable content may be omitted. Selected text files can be restored when a saved checkpoint is available and their current content still matches this run’s ending state.' };
 }
