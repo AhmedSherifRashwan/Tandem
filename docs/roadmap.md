@@ -1,6 +1,8 @@
-# Tandem: proposed product roadmap
+# Tandem: product roadmap
 
-Research date: 26 November 2026. These are recommendations for future development, not implemented features or a delivery commitment. Branding and the resizable preview are shipped separately from this proposal.
+Research date: 26 November 2026. Updated 28 November 2026. Plan mode, saved plan versions, explicit Build, persistent stage progress, and bounded per-run file reviews are now implemented. The remaining recommendations below are proposals, not a delivery commitment.
+
+**Current scope:** plans are revised through a new agent prompt; direct plan text editing, task-level execution tracking, token streaming, selected-file restore and isolated worktree execution remain future work. Reviews compare against a pre-run baseline without altering existing edits or the Git index, but cannot undo a run. See the README for limits.
 
 Tandem's strongest direction is a workspace where specialist agents produce a reviewable result. The next step should make work easier to inspect and control before increasing the number of agents.
 
@@ -87,4 +89,4 @@ The local orchestration service owns scheduling; MCP remains the interface to ag
 
 Build a small repeatable evaluation set: a bug fix, a contained feature, a cross-layer feature, a refactor, and a research report. Compare Solo, Pair, and Team on tests passed, actual defects, manual corrections, elapsed time, provider calls, and merge conflicts. Use measured usage when available; label estimates clearly. Ship the smallest agent setup that reliably improves the result.
 
-**Recommended next milestone:** explicit Plan mode, observable runs, and per-run change review. Follow that with isolated team execution. An agent-count slider alone would add complexity before adding enough control.
+**Recommended next milestone:** selected-file restore and isolated execution, followed by role-based teams. An agent-count slider alone would add complexity before adding enough control.

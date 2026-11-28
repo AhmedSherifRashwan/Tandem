@@ -7,6 +7,12 @@ export function terminateProcesses() {
   for (const child of children) { try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGTERM'); } catch {} }
 }
 
+export async function waitForProcesses() {
+ const deadline = Date.now() + 5000;
+ while (children.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+ if (children.size) throw new Error('Processes are still stopping. Review the working tree after they exit.');
+}
+
 export async function within(root, relative = '.') {
   const base = await fs.realpath(root);
   const resolved = await fs.realpath(path.resolve(base, relative));
@@ -46,10 +52,10 @@ export function extractAnswer(provider, output) {
     if (result?.is_error) throw new Error(result.result || result.errors?.join('\n') || 'Claude failed.');
     if (result?.result) return result.result;
   } else {
-    const answers = events.filter(e => e.type === 'item.completed' && e.item?.type === 'agent_message').map(e => e.item.text);
-    if (answers.length) return answers.join('\n\n');
     const failure = events.find(e => e.type === 'turn.failed' || e.type === 'error');
     if (failure) throw new Error(failure.error?.message || failure.message || 'Codex failed.');
+    const answers = events.filter(e => e.type === 'item.completed' && e.item?.type === 'agent_message').map(e => e.item.text);
+    if (answers.length) return answers.join('\n\n');
   }
   throw new Error(`${provider} returned no answer. Check CLI authentication and version.`);
 }
@@ -58,5 +64,5 @@ export function agentArgs(provider, { web = false, write = false } = {}) {
     const tools = ['Read', 'Glob', 'Grep', ...(web ? ['WebSearch', 'WebFetch'] : [])].join(',');
     return ['--print', '--output-format', 'json', '--restricted', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', tools, '--allowedTools', tools];
   }
-  return [...(web ? ['--search'] : []), '-a', 'never', 'exec', '--json', '--ephemeral', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only', '-'];
+  return [...(web ? ['--search'] : []), '-a', 'never', 'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only', '-'];
 }

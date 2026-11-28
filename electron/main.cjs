@@ -5,8 +5,9 @@ const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 app.setName('Tandem');
 let win, client, transport, state, active, stateFile;
+let orchestrate, approvedPlan, normalizeSettings;
 let saveQueue = Promise.resolve();
-const empty = () => ({ conversations: [], workspace: '', settings: { web: true, mode: 'normal', write: false } });
+const empty = () => ({ conversations: [], workspace: '', settings: { web: true, mode: 'normal', workMode: 'chat', write: false } });
 async function persist() {
   const json = JSON.stringify(state, null, 2);
   saveQueue = saveQueue.catch(() => {}).then(async () => { await fs.writeFile(stateFile + '.tmp', json, { mode: 0o600 }); await fs.rename(stateFile + '.tmp', stateFile); });
@@ -39,12 +40,13 @@ function register() {
   handle('status', () => call('agent_status', {}));
   handle('new', async () => { const chat = { id: randomUUID(), title: 'New conversation', created: new Date().toISOString(), messages: [] }; state.conversations.unshift(chat); await persist(); return chat; });
   handle('delete', async id => { if (active?.id === id) throw new Error('Stop this conversation before deleting it.'); state.conversations = state.conversations.filter(c => c.id !== id); await persist(); return state; });
-  handle('settings', async settings => { state.settings = { web: settings.web === true, write: settings.write === true, mode: settings.mode === 'deep' ? 'deep' : 'normal' }; await persist(); return state.settings; });
+  handle('settings', async settings => { if (active) throw new Error('Wait for this run to finish before changing modes.'); state.settings = normalizeSettings(settings); await persist(); return state.settings; });
   handle('folder', async () => { if (active) throw new Error('Stop the current task before changing folders.'); const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a trusted workspace' }); if (!result.canceled) { state.workspace = await fs.realpath(result.filePaths[0]); await persist(); } return state.workspace; });
   handle('reveal', () => { if (state.workspace) shell.showItemInFolder(state.workspace); });
   handle('workspace', async (tool, args = {}) => {
     if (!['workspace_list','workspace_read','workspace_write','workspace_diff','workspace_command'].includes(tool)) throw new Error('Unsupported tool');
     if (!state.workspace) throw new Error('Open a workspace folder first.');
+    if (state.settings.workMode === 'plan' && ['workspace_write','workspace_command'].includes(tool)) throw new Error('Plan mode is read-only. Switch to Chat to edit files or run a command.');
     if (active && ['workspace_write','workspace_command'].includes(tool)) throw new Error('Wait for the agent task to finish before changing workspace files.');
     if (tool === 'workspace_command') {
       const approval = await dialog.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Run command'], defaultId: 0, cancelId: 0, message: 'Run this local command?', detail: `${args.command}\n\nWorking folder: ${state.workspace}\nCommands run with your Mac user permissions.` });
@@ -53,28 +55,60 @@ function register() {
     return call(tool, { ...args, root: state.workspace });
   });
   handle('stop', () => active?.controller.abort());
-  handle('send', async ({ id, prompt }) => {
+  handle('send', async ({ id, prompt, planId }) => {
     if (active) throw new Error('Another response is running.');
-    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('Enter a prompt under 100,000 characters.');
     const chat = state.conversations.find(c => c.id === id);
     if (!chat) throw new Error('Conversation not found.');
     if (!state.workspace) throw new Error('Open a trusted workspace folder first.');
-    const { orchestrate } = await import('./orchestrator.mjs');
+    // The renderer submits only an ID. Scope, version and workspace come from saved state.
+    const plan = planId ? approvedPlan(chat, planId, state.workspace) : null;
+    if (plan) prompt = `Build plan v${plan.version}: ${plan.request}`;
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('Enter a prompt under 100,000 characters.');
     const previous = [...chat.messages];
-    const settings = { ...state.settings };
+    const settings = normalizeSettings(state.settings);
+    if (plan) { settings.workMode = 'chat'; settings.write = true; }
     const root = state.workspace;
-    chat.messages.push({ id: randomUUID(), role: 'user', text: prompt });
-    if (chat.title === 'New conversation') chat.title = prompt.replace(/\s+/g, ' ').slice(0, 55);
     const controller = new AbortController();
+    const run = { id: randomUUID(), kind: plan ? 'build' : settings.workMode, status: 'running', startedAt: new Date().toISOString(), stages: [], planId: plan?.id };
+    const response = { id: randomUUID(), role: 'assistant', text: '', stages: run.stages, mode: settings.mode, run };
     active = { id, controller };
-    const stages = [];
+    if (plan) plan.status = 'building';
+    chat.messages.push({ id: randomUUID(), role: 'user', text: prompt }, response);
+    if (chat.title === 'New conversation') chat.title = prompt.replace(/\s+/g, ' ').slice(0, 55);
+    let snapshotId;
     try {
       await persist();
-      const text = await orchestrate({ prompt, messages: previous, root, ...settings, signal: controller.signal, call, emit: e => { const index = stages.findIndex(s => s.provider === e.provider && s.stage === e.stage); if (index < 0) stages.push(e); else stages[index] = e; broadcast({ ...e, conversationId: id }); } });
-      chat.messages.push({ id: randomUUID(), role: 'assistant', text, stages, mode: settings.mode });
+      if (settings.write) {
+        broadcast({ type: 'activity', text: 'Capturing the starting files for change review', conversationId: id });
+        try { snapshotId = (await call('workspace_review', { root, action: 'start' }, controller.signal)).snapshotId; }
+        catch (e) { run.review = { root, error: e.message }; }
+      }
+      response.text = await orchestrate({ prompt, messages: previous, root, ...settings, plan, signal: controller.signal, call, emit: e => {
+        const event = { ...e, runId: run.id };
+        const index = run.stages.findIndex(s => s.id === e.id);
+        if (index < 0) run.stages.push(event); else run.stages[index] = event;
+        broadcast({ ...event, conversationId: id });
+        void persist().catch(() => {});
+      } });
+      if (controller.signal.aborted) throw new Error('Cancelled');
+      run.status = 'complete';
+      if (settings.workMode === 'plan') response.plan = { id: randomUUID(), version: 1 + chat.messages.filter(m => m.plan).length, root, request: prompt, text: response.text, status: 'ready' };
+      if (plan) plan.status = 'built';
     } catch (e) {
-      chat.messages.push({ id: randomUUID(), role: 'assistant', text: controller.signal.aborted ? 'Stopped. Any workspace changes already made remain on disk; check Changes before continuing.' : e.message, stages, error: true });
-    } finally { active = null; await persist(); broadcast({ type: 'done', conversationId: id }); }
+      run.status = controller.signal.aborted ? 'cancelled' : 'failed';
+      response.text = controller.signal.aborted ? 'Stopped. Any workspace changes already made remain on disk; review them before continuing.' : e.message;
+      response.error = true;
+      if (plan) plan.status = run.status;
+    } finally {
+      for (const stage of run.stages) if (['queued','running'].includes(stage.status)) { stage.status = run.status === 'cancelled' ? 'cancelled' : 'skipped'; stage.finishedAt = Date.now(); }
+      if (snapshotId) {
+        broadcast({ type: 'activity', text: 'Preparing the file changes for review', conversationId: id });
+        try { run.review = await call('workspace_review', { root, action: 'finish', snapshotId }); }
+        catch (e) { run.review = { root, error: e.message }; }
+      }
+      run.finishedAt = new Date().toISOString();
+      active = null; await persist(); broadcast({ type: 'done', conversationId: id });
+    }
     return state;
   });
   handle('pdf', async ({ title, text }) => {
@@ -105,7 +139,14 @@ app.whenReady().then(async () => {
   try { state = JSON.parse(await fs.readFile(stateFile, 'utf8')); if (!Array.isArray(state.conversations)) throw new Error('Invalid history'); }
   catch (e) { if (e.code !== 'ENOENT') { await fs.copyFile(stateFile, stateFile + `.backup-${Date.now()}`).catch(() => {}); } state = empty(); }
   // Write access is always opt-in again after restarting.
+  const workflow = await import('./workflow.mjs');
+  ({ approvedPlan, normalizeSettings } = workflow);
+  ({ orchestrate } = await import('./orchestrator.mjs'));
+  const { recoverRuns } = workflow;
+  state.settings = normalizeSettings(state.settings);
   state.settings.write = false;
+  recoverRuns(state);
+  await persist();
   register();
   await connect();
   win = new BrowserWindow({ width: 1440, height: 940, minWidth: 760, minHeight: 600, title: 'Tandem', titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 18 }, backgroundColor: '#f1f4f4', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });

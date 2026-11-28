@@ -9,7 +9,7 @@ Thanks for helping improve Tandem. Small, focused changes are easiest to review.
 3. Use `npm run dev` for UI-only work, or `npm run desktop` for native features.
 4. Run `npm test` and `npm run build` before opening a pull request.
 
-UI checks use Google Chrome: `npm run test:ui`. Native checks run on macOS: `npm run test:desktop`. Live tests require authenticated Claude Code and Codex CLIs and consume provider usage; they are optional and never belong in unauthenticated CI.
+UI checks use Google Chrome: `npm run test:ui`. Native checks run on macOS: `npm run test:desktop`. Run `npm run test:plan` for the Plan/Build flow with deterministic CLI fixtures; it uses temporary workspaces and needs no provider login. Live tests require authenticated Claude Code and Codex CLIs and consume provider usage; they are optional and never belong in unauthenticated CI.
 
 ## Pull requests
 
@@ -18,6 +18,7 @@ Describe the problem, resulting behavior, and checks you ran. For interface chan
 Preserve these boundaries:
 
 - Agent and workspace capabilities go through MCP.
+- Plan mode stays read-only. Build resolves a saved plan ID and version in the main process, never a renderer-supplied plan body.
 - Only the explicit execution phase can give Codex workspace write access.
 - The renderer remains isolated from Node.js and unrestricted IPC.
 - Provider failures, incomplete work, and missing authentication stay visible to the user.

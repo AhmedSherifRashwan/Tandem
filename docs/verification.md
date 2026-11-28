@@ -27,3 +27,13 @@ The paired-T logo is used in the interface and in light/dark README wordmarks. T
 All six browser checks pass, including pointer dragging, keyboard resizing, saved width, reset, collapse/reopen, and viewport changes. CSS enforces the chat's minimum width even before resize observers update. The packaged Mac app also passes logo loading, keyboard resizing/reset, MCP startup, chat persistence and PDF export checks. The README screenshot is captured from the packaged app using isolated test history.
 
 The roadmap is research and a proposal only; no plan mode or additional agent-team execution was enabled in this change.
+
+## Plan mode, progress and change review — 28 November 2026
+
+- 19 backend tests cover Plan permission normalization and MCP rejection of Plan+write, approved-plan version/workspace validation, single-writer execution, cancellation, restart recovery, and file reviews against pre-existing edits. Reviews detect added/deleted/modified files, flag omitted binary/symlink content, exclude ignored files, and leave Git's index unchanged. Partial provider output cannot hide a failed turn.
+- Seven browser tests cover the existing layouts/resizing and the separate Plan/Deep controls, clearing write permission on entering Plan, and disabling manual writes.
+- The rebuilt Apple Silicon app passed startup, MCP discovery, preview resizing, history and PDF export.
+- The packaged native fixture workflow exercises real Electron IPC → MCP → CLI processes with temporary Git files. It verifies plan versioning, explicit Build, replay rejection, progress, actual diffs, review after failures and cancellation, and persisted history on restart. Fixtures do not consume provider quota.
+- Live planning completed with Codex and the disclosed single-provider fallback; the test workspace stayed unchanged and the plan persisted across restart. Full live dual-provider validation is blocked by Claude's weekly usage limit (`usage_limit_reached`). A stricter test correctly rejects this as full two-provider success. No live build was performed.
+
+Run review is bounded and Git-based. It does not provide undo, exclusive attribution of concurrent changes, token streaming, or task-level execution tracking. Interrupted runs retain their recorded stages but may lack a final diff; users must inspect the current working tree. Existing source-build signing/notarization limitations remain.

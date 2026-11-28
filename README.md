@@ -19,6 +19,9 @@ The app runs on your Mac, keeps its own chat history locally, and connects to th
 ## What you can do
 
 - **Get a unified answer.** Consult both agents independently, then synthesize their conclusions.
+- **Plan before building.** Generate a versioned, read-only implementation plan. Revise it, then explicitly choose **Build this plan**.
+- **Follow progress.** See queued/running/completed stages, elapsed time, errors and cancellation. Outcomes persist in conversation history.
+- **Review each run.** Inspect added, modified and deleted files against the starting workspace, including pre-existing uncommitted edits.
 - **Go deeper.** Let Codex critique the drafts and Claude revise the answer before synthesis.
 - **Keep the evidence.** Expand completed collaboration stages to inspect each agent's output.
 - **Work in a folder.** Browse files, edit text, inspect Git diffs, and let Codex implement requested changes.
@@ -36,7 +39,7 @@ The app runs on your Mac, keeps its own chat history locally, and connects to th
 - Installed **Claude Code** and **Codex** CLIs, with accounts that can use them.
 - Git for cloning the project and viewing workspace changes.
 
-The adapters use current CLI flags, including Claude Code's `--restricted` mode. If an older CLI rejects an option, update that CLI before continuing.
+The adapters use current CLI flags, including Claude Code's `--restricted` mode and Codex's `--ignore-user-config` / `--ignore-rules` options. Codex authentication is reused, but user config and exec-policy rules are not imported into these runs. If an older CLI rejects an option, update that CLI before continuing.
 
 ### Install and launch
 
@@ -65,7 +68,8 @@ npm run desktop
 1. Choose **Open a workspace** and select a trusted folder.
 2. Open **Connections** to check whether both CLIs are detected.
 3. Enter a prompt and choose **Normal** or **Deep reasoning**.
-4. Enable **Allow workspace changes** only when you want the agent to modify the selected workspace.
+4. Choose **Plan** for a read-only proposal. Review it, use **Revise plan** for changes, or choose **Build this plan** to authorize execution.
+5. In **Chat**, enable **Allow workspace changes** only when you want direct execution without a saved plan.
 
 The connection badge checks installation, not authentication or available usage. Your first real prompt verifies account access. Normal and Deep modes consume your providers' usual allowances.
 
@@ -76,6 +80,20 @@ npm run package
 ```
 
 The app bundle is written to `release/tandem/mac-arm64/Tandem.app` on Apple Silicon, or `release/tandem/mac/Tandem.app` for an Intel build. Packaging reuses the installed Electron distribution. There is no signed installer or notarized download in this initial release.
+
+## Plan → Build → Review
+
+**Chat / Plan** controls the workflow; **Normal / Deep reasoning** independently controls the amount of review.
+
+1. Select **Plan**, choose a workspace, and describe the work. Both agents inspect and propose; the final plan requests scope, assumptions, affected files, ordered tasks, dependencies, acceptance checks, and risks.
+2. Review the saved plan in chat or the report preview. **Revise plan** starts another planning prompt; the new result becomes a new version and supersedes older versions.
+3. Choose **Build this plan**. That click authorizes the latest saved version in its original workspace. Codex is the sole writer, and the approved plan is passed to execution. The composer stays in Plan mode for your next prompt. A consumed, superseded, or wrong-workspace plan cannot be built again; revise it to start a new attempt.
+4. Follow the stage list and elapsed time. Expand stages to inspect outputs. Stop cancels pending work; it does not undo existing file changes. A run interrupted by closing the app is marked interrupted on restart and is never automatically replayed.
+5. The **Changes from this run** pane opens after a write-enabled run, even if execution fails or is stopped. Reopen it from the response's **Review this run’s changes** button. Refresh switches back to the current Git working-tree view.
+
+Plan mode forces `write: false` at orchestration and rejects Plan+write requests at MCP. Claude receives only read/search tools; Codex runs in its read-only CLI sandbox with approval escalation disabled. The desktop also blocks manual file saves and Terminal commands while Plan is selected. Codex can use sandboxed read commands to inspect a project; this is not a promise that no subprocess runs. Provider-managed policies still apply.
+
+Run reviews use a temporary in-memory baseline through MCP and persist the resulting diff with the response. They include tracked and non-ignored untracked files, preserve pre-existing changes, and do not modify Git's index. Reviews also include concurrent external edits; they cannot attribute every change exclusively to an agent. Limits: 4,000 files, 1 MB per text file, 16 MB baseline content, and 1 MB of displayed patches. Ignored files are excluded; binary, symlink, unreadable, and oversized content is flagged as omitted. Non-Git folders and interrupted runs may have no baseline. Review availability does not block execution, and unavailable reviews are shown explicitly. These are file comparisons, **not restore points or an Apply/Undo workflow**.
 
 ## How the modes work
 
@@ -89,7 +107,7 @@ Independent answers run concurrently. The remaining phases run in order. Synthes
 
 **One writer:** consultation, cross-review, revision, and synthesis are read-only. When workspace changes are enabled, only the Codex execution pass receives `workspace-write`. This avoids two agents editing the same files at once. Write permission resets when the app restarts.
 
-**Visible collaboration:** stages contain the agents' task outputs, critiques, and conclusions—not hidden chain of thought. Stage progress updates live; response text appears when each invocation finishes.
+**Visible collaboration:** stages contain the agents' task outputs, critiques, and conclusions—not hidden chain of thought. Stage progress, status, and elapsed time update live; response text appears when each invocation finishes.
 
 **Failure handling:** if one initial agent fails, the final response discloses that both agents did not cross-check it. If both fail, the app shows an error. A later review or execution failure is shown with completed stage outputs retained. Stopping a task cancels pending calls; changes already made on disk remain available for review.
 
@@ -145,6 +163,7 @@ This project does not connect to the ChatGPT or Claude desktop applications, imp
 | `workspace_read` | Read a bounded text file. |
 | `workspace_write` | Save an existing file with a stale-content check and return a diff. |
 | `workspace_diff` | Read Git changes and working-tree status. |
+| `workspace_review` | Capture a bounded pre-run baseline and compare files after execution. |
 | `workspace_command` | Execute a local command. The desktop client supplies the confirmation step. |
 
 The server uses trusted local stdio; it is not designed to be exposed as a network service. A different MCP client must implement its own user-approval policy for command execution.
@@ -198,6 +217,7 @@ npm run desktop
 | `npm test` | Backend, orchestration, filesystem and real MCP-transport tests. No model accounts required. |
 | `npm run test:ui` | Browser interaction/layout checks. Requires Google Chrome. |
 | `npm run test:desktop` | Native launch, MCP startup, temporary chat history and PDF checks. |
+| `npm run test:plan` | Native Plan/Build workflow with isolated CLI fixtures, actual file changes, failure, cancellation and restart. |
 | `npm run test:agents` | Live MCP requests to both providers; consumes account usage. |
 | `npm run package` | Build an unsigned macOS app bundle. |
 
@@ -234,7 +254,7 @@ Native smoke tests use temporary histories and workspaces. CI runs the build and
 
 ## Roadmap
 
-[Read the proposed roadmap](docs/roadmap.md): explicit plan mode, reversible changes, role-based teams, isolated parallel workspaces, and better run visibility. These are proposals, not features available in this release.
+Plan mode, stage progress, and per-run change review are implemented. [Read the remaining roadmap](docs/roadmap.md): selected-file restore, role-based teams, isolated parallel workspaces, and richer streaming progress. Those remaining items are proposals.
 
 See [the brand assets and usage notes](docs/brand.md) for the Tandem logo and Mac icon.
 

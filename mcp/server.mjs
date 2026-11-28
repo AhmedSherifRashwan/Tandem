@@ -3,8 +3,10 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { capture, compare } from './review.mjs';
 import { createPatch } from 'diff';
-import { within, runProcess, extractAnswer, agentArgs, terminateProcesses } from './core.mjs';
+import { within, runProcess, extractAnswer, agentArgs, terminateProcesses, waitForProcesses } from './core.mjs';
 
 const server = new McpServer({ name: 'tandem-local', version: '0.1.0' });
 const result = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
@@ -17,11 +19,16 @@ tool('agent_status', {}, async () => Object.fromEntries(await Promise.all(['clau
   try { const r = await runProcess(process.env[`TANDEM_${provider.toUpperCase()}_BIN`] || process.env[`NEXUS_${provider.toUpperCase()}_BIN`] || provider, ['--version'], { timeout: 10000 }); return [provider, { installed: r.code === 0, version: r.stdout.trim(), error: r.code ? r.stderr : null }]; }
   catch (e) { return [provider, { installed: false, error: e.message }]; }
 }))));
-tool('agent_generate', { provider: z.enum(['claude', 'codex']), prompt: z.string().min(1).max(500000), root, web: z.boolean().default(false), write: z.boolean().default(false) }, async (args, context) => {
+tool('agent_generate', { provider: z.enum(['claude', 'codex']), prompt: z.string().min(1).max(500000), root, web: z.boolean().default(false), write: z.boolean().default(false), workMode: z.enum(['chat', 'plan']).default('chat') }, async (args, context) => {
+  if (args.workMode === 'plan' && args.write) throw new Error('Plan mode cannot grant write access.');
   const cwd = await within(args.root);
   if (args.write && args.provider !== 'codex') throw new Error('Only Codex is the workspace writer.');
   const r = await runProcess(process.env[`TANDEM_${args.provider.toUpperCase()}_BIN`] || process.env[`NEXUS_${args.provider.toUpperCase()}_BIN`] || args.provider, agentArgs(args.provider, args), { cwd, input: args.prompt, signal: context.signal });
-  if (r.code !== 0) throw new Error(`${args.provider} exited ${r.code}: ${r.stderr || r.stdout.slice(-2000)}`);
+  if (r.code !== 0) {
+    let detail = r.stderr || r.stdout.slice(-2000);
+    try { extractAnswer(args.provider, r.stdout); } catch (error) { if (!error.message.includes('returned no answer')) detail = error.message; }
+    throw new Error(`${args.provider} exited ${r.code}: ${detail}`);
+  }
   return { text: extractAnswer(args.provider, r.stdout) };
 });
 tool('workspace_list', { root, directory: z.string().default('.') }, async ({ root, directory }) => {
@@ -53,6 +60,20 @@ tool('workspace_diff', { root }, async ({ root }, context) => {
   const status = await runProcess('git', ['-c', 'core.fsmonitor=false', 'status', '--short'], { cwd, timeout: 20000 });
   if (status.code) throw new Error('This folder is not a Git repository. Manual edits still show their saved diff.');
   return { diff: diff.stdout, status: status.stdout };
+});
+const baselines = new Map();
+tool('workspace_review', { root, action: z.enum(['start','finish']), snapshotId: z.string().optional() }, async ({root, action, snapshotId}) => {
+ const canonical = await within(root);
+ if (action === 'start') {
+  const snapshot = await capture(canonical);
+  if (baselines.size >= 4) baselines.delete(baselines.keys().next().value);
+  const id = randomUUID(); baselines.set(id, snapshot);
+  return { snapshotId: id, omitted: snapshot.omitted };
+ }
+ const before = baselines.get(snapshotId);
+ if (!before || before.root !== canonical) throw new Error('Review baseline is unavailable for this workspace.');
+ try { await waitForProcesses(); return compare(before, await capture(canonical)); }
+ finally { baselines.delete(snapshotId); }
 });
 tool('workspace_command', { root, command: z.string().min(1).max(10000) }, async ({ root, command }, context) => {
   const cwd = await within(root);

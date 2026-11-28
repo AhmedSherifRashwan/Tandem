@@ -54,3 +54,18 @@ test('preview adapts when the window narrows without discarding preferred width'
  expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
  await page.setViewportSize({width:1440,height:900}); await expect(handle).toHaveAttribute('aria-valuenow',preferred!);
 });
+
+test('Plan is separate from reasoning depth and disables manual writes',async({page})=>{
+ await page.goto('/');
+ await page.getByRole('checkbox',{name:'Allow workspace changes'}).check();
+ await page.getByRole('button',{name:'Plan',exact:true}).click();
+ await expect(page.getByRole('checkbox',{name:'Allow workspace changes'})).not.toBeChecked();
+ await expect(page.getByRole('checkbox',{name:'Allow workspace changes'})).toBeDisabled();
+ await page.getByRole('button',{name:'Deep reasoning',exact:true}).click();
+ await expect(page.getByText('Inspect → propose → plan → your decision')).toBeVisible();
+ await page.getByRole('button',{name:'Terminal',exact:true}).click();
+ await expect(page.getByText('Commands are disabled in Plan mode.',{exact:false})).toBeVisible();
+ await page.getByRole('button',{name:'Chat',exact:true}).click();
+ await expect(page.getByRole('checkbox',{name:'Allow workspace changes'})).toBeEnabled();
+ await expect(page.getByRole('checkbox',{name:'Allow workspace changes'})).not.toBeChecked();
+});
