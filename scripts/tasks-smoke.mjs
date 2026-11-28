@@ -8,6 +8,7 @@ const temp=await fs.mkdtemp(path.join(os.tmpdir(),'tandem-tasks-')),root=path.jo
 await fs.writeFile(path.join(root,'a.txt'),'earlier user edit\n');
 await fs.writeFile(path.join(root,'check-a.cjs'),"const fs=require('node:fs');require('node:assert/strict').ok(fs.readFileSync('a.txt','utf8').endsWith('agent-a\\n'));console.log('a check passed');");
 await fs.writeFile(path.join(root,'check-b.cjs'),"require('node:assert/strict').equal(require('node:fs').readFileSync('b.txt','utf8'),'agent-b\\n');console.log('b check passed');");
+await runProcess('git',['-c','user.name=Fixture','-c','user.email=fixture@example.com','commit','--allow-empty','-m','Initial'],{cwd:root});
 const tasks=[{id:'a',title:'Update A',description:'Preserve earlier text and append agent-a.',dependsOn:[],checks:['node check-a.cjs']},{id:'b',title:'Create B',description:'Create b.txt with agent-b.',dependsOn:['a'],checks:['node check-b.cjs']}];
 const planText='## Scope\nUpdate a.txt and create b.txt.\n```tandem_tasks\n'+JSON.stringify({tasks})+'\n```';
 const env={...process.env};
@@ -50,6 +51,24 @@ try{
  assert.deepEqual(run.tasks.map(t=>t.status),['done','done'],JSON.stringify(run.tasks.map(t=>({id:t.id,tests:t.tests,commands:t.commands}))));assert.ok(run.tasks.every(t=>t.tests[0].status==='passed'));
  assert.equal(run.tasks[0].review.files[0].path,'a.txt');assert.equal(run.tasks[1].review.files[0].path,'b.txt');
  assert.match(await fs.readFile(path.join(root,'a.txt'),'utf8'),/^earlier user edit/);
+ assert.equal(await fs.readFile(path.join(root,'a.txt'),'utf8'),'earlier user edit\n');await assert.rejects(fs.stat(path.join(root,'b.txt')),/ENOENT/);
+ const firstIsolation=run.isolation.id;
+ await page.getByRole('button',{name:'Review isolated changes',exact:true}).click();
+ await expect(page.getByText('Isolated changes to apply',{exact:true})).toBeVisible();
+ await page.screenshot({path:'test-results/tandem-worktree.png'});
+ await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0});});
+ await page.getByRole('button',{name:'Apply reviewed changes',exact:true}).click();
+ assert.equal(await fs.readFile(path.join(root,'a.txt'),'utf8'),'earlier user edit\n');
+ await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});
+ await fs.writeFile(path.join(run.executionRoot,'review-refresh.txt'),'added after review');
+ await page.getByRole('button',{name:'Apply reviewed changes',exact:true}).click();
+ await expect(page.getByText(/isolated files changed after review/)).toBeVisible();
+ assert.equal(await fs.readFile(path.join(root,'a.txt'),'utf8'),'earlier user edit\n');
+ await page.getByRole('button',{name:'Review isolated changes',exact:true}).click();
+ await page.getByRole('button',{name:'Apply reviewed changes',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Changes applied',exact:true})).toBeVisible();
+ assert.equal(await fs.readFile(path.join(root,'a.txt'),'utf8'),'earlier user edit\nagent-a\n');assert.equal(await fs.readFile(path.join(root,'b.txt'),'utf8'),'agent-b\n');assert.equal(await fs.readFile(path.join(root,'review-refresh.txt'),'utf8'),'added after review');
+
  const finished=page.getByLabel('Task progress');await finished.locator('.plan-task').first().locator(':scope > summary').click();
  await finished.getByRole('button',{name:'Review task changes',exact:false}).first().click();await expect(page.getByText('Changes from this task',{exact:true})).toBeVisible();
  await expect(page.locator('.run-review')).toContainText('a.txt');
@@ -63,13 +82,13 @@ try{
  await page.waitForSelector('.working',{state:'visible'});await page.waitForSelector('.working',{state:'detached',timeout:30000});
  state=await page.evaluate(()=>window.tandem.state());run=state.conversations[0].messages.at(-1).run;
  assert.deepEqual(run.tasks.map(t=>t.status),['done','needs_review']);
- const aBefore=await fs.readFile(path.join(root,'a.txt'),'utf8');const priorId=run.id;
+ const retryRoot=run.executionRoot, retryIsolation=run.isolation.id;const aBefore=await fs.readFile(path.join(retryRoot,'a.txt'),'utf8');const mainBefore=await fs.readFile(path.join(root,'a.txt'),'utf8');const priorId=run.id;
  await desktop.close();desktop=null;desktop=await launch();page=await desktop.firstWindow();
  await page.getByRole('button',{name:'Retry unfinished tasks',exact:true}).click();
  await page.waitForSelector('.working',{state:'visible'});await page.waitForSelector('.working',{state:'detached',timeout:30000});
  state=await page.evaluate(()=>window.tandem.state());run=state.conversations[0].messages.at(-1).run;
  assert.equal(run.resumedFrom,priorId);assert.deepEqual(run.tasks.map(t=>t.status),['done','done']);assert.equal(run.tasks[1].attempt,2);
- assert.equal(await fs.readFile(path.join(root,'a.txt'),'utf8'),aBefore);assert.equal(run.tasks[1].tests[0].status,'passed');
+ assert.equal(run.isolation.id,retryIsolation);assert.notEqual(retryIsolation,firstIsolation);assert.equal(await fs.readFile(path.join(root,'a.txt'),'utf8'),mainBefore);assert.equal(await fs.readFile(path.join(retryRoot,'a.txt'),'utf8'),aBefore);assert.equal(run.tasks[1].tests[0].status,'passed');
  assert.equal(state.conversations[0].messages.find(m=>m.run?.id===priorId).run.tasks[1].status,'needs_review');
  const rejected=await page.evaluate(async id=>{try{await window.tandem.send({id:(await window.tandem.state()).conversations[0].id,prompt:'',resumeRunId:id});return false;}catch{return true;}},priorId);assert.ok(rejected);
  await page.getByRole('button',{name:'New conversation'}).click();await plan('TASK_STOP: Update A and B.');await page.getByRole('button',{name:'Build this plan',exact:true}).click();

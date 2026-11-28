@@ -9,6 +9,7 @@ const workspace = path.join(temp,'workspace'); await fs.mkdir(workspace);
 await runProcess('git',['init'],{cwd:workspace});
 await fs.writeFile(path.join(workspace,'hello.txt'),'user work\n');
 await runProcess('git',['add','hello.txt'],{cwd:workspace});
+await runProcess('git',['-c','user.name=Fixture','-c','user.email=fixture@example.com','commit','--allow-empty','-m','Initial'],{cwd:workspace});
 await fs.writeFile(path.join(workspace,'hello.txt'),'user work before run\n');
 const log = path.join(temp,'calls.jsonl');
 const live = process.argv.includes('--live');
@@ -56,6 +57,7 @@ try {
   await page.getByRole('button',{name:'Build this plan',exact:true}).last().click();
   await expect(page.getByRole('progressbar',{name:'Run progress'})).toBeVisible();
   await page.waitForSelector('.working',{state:'detached',timeout:30000});
+  await page.locator('.message > .review-button').last().click();
   await expect(page.getByText('Changes from this run',{exact:true})).toBeVisible();
   await expect(page.locator('.run-review summary')).toContainText('hello.txt');
   await page.locator('.run-review summary').click();
@@ -63,6 +65,8 @@ try {
   await expect(page.locator('.run-review .diff')).not.toContainText('-user work\n');
   state=await page.evaluate(()=>window.tandem.state());
   assert.equal(state.conversations[0].messages.at(-1).run.status,'complete');
+  let isolatedRoot=state.conversations[0].messages.at(-1).run.executionRoot;
+  assert.equal(await fs.readFile(path.join(workspace,'hello.txt'),'utf8'),'user work before run\n');
   const built=state.conversations[0].messages.filter(m=>m.plan).at(-1).plan;
   assert.equal(built.status,'built');
   const replay=await page.evaluate(async({id,planId})=>{try{await window.tandem.send({id,planId,prompt:'again'});return '';}catch(e){return String(e);}},{id:state.conversations[0].id,planId:built.id});
@@ -76,7 +80,7 @@ try {
   await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0});});
   await page.getByRole('button',{name:'Restore selected files',exact:false}).click();
   await expect(page.getByRole('button',{name:'Restore selected files',exact:false})).toBeEnabled();
-  assert.match(await fs.readFile(path.join(workspace,'hello.txt'),'utf8'),/agent addition/);
+  assert.match(await fs.readFile(path.join(isolatedRoot,'hello.txt'),'utf8'),/agent addition/);
   await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});
   await page.getByRole('button',{name:'Restore selected files',exact:false}).click();
   await expect(page.locator('.restore-results')).toContainText('Restored to pre-run state');
@@ -89,11 +93,13 @@ try {
   state=await page.evaluate(()=>window.tandem.state());
   assert.equal(state.conversations[0].messages.at(-1).run.status,'failed');
   assert.ok(state.conversations[0].messages.at(-1).run.review.files.length);
-  await fs.appendFile(path.join(workspace,'hello.txt'),'later user work\n');
+  isolatedRoot=state.conversations[0].messages.at(-1).run.executionRoot;
+  await fs.appendFile(path.join(isolatedRoot,'hello.txt'),'later user work\n');
+  await page.locator('.message > .review-button').last().click();
   await page.getByRole('checkbox',{name:'Select hello.txt for restore'}).check();
   await page.getByRole('button',{name:'Restore selected files',exact:false}).click();
   await expect(page.locator('.restore-results')).toContainText('Later edits were left untouched');
-  assert.match(await fs.readFile(path.join(workspace,'hello.txt'),'utf8'),/later user work/);
+  assert.match(await fs.readFile(path.join(isolatedRoot,'hello.txt'),'utf8'),/later user work/);
   await send('SLOW_BUILD: create a new plan version.');
   await page.getByRole('button',{name:'Build this plan',exact:true}).last().click();
   await expect(page.locator('.working')).toContainText('Task task-1: Append greeting');
@@ -111,6 +117,6 @@ try {
  const restored=await page.evaluate(()=>window.tandem.state());
  assert.equal(restored.conversations[0].messages.length,state.conversations[0].messages.length);
  assert.equal(restored.conversations[0].messages.at(-1).run.status,state.conversations[0].messages.at(-1).run.status);
- if(!live) {await page.evaluate(id=>window.tandem.deleteChat(id),restored.conversations[0].id); assert.equal((await fs.readdir(path.join(temp,'checkpoints'))).length,0);}
+ if(!live) {await desktop.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});await page.evaluate(id=>window.tandem.deleteChat(id),restored.conversations[0].id); assert.equal((await fs.readdir(path.join(temp,'checkpoints'))).filter(n=>n!=='worktrees').length,0);assert.equal((await fs.readdir(path.join(temp,'checkpoints/worktrees'))).filter(n=>!['records','applications'].includes(n)).length,0);}
  console.log(live?'Live read-only Plan passed: both providers, saved plan, unchanged workspace, restart.':'Plan/build desktop workflow passed: MCP permission denial, versions, progress, actual file diff, replay rejection, failure/cancellation reviews, restart, confirmed selected restore, later-edit conflicts, checkpoint cleanup.');
 } finally {if(desktop)await desktop.close();await fs.rm(temp,{recursive:true,force:true});}

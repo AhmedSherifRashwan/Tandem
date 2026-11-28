@@ -1,8 +1,8 @@
 # Tandem: product roadmap
 
-Research date: 26 November 2026. Updated 28 November 2026. Plan mode, saved plan versions, explicit Build, persistent stage progress, bounded per-run file reviews, selected-file restore, live per-agent output, task-level tracking, and explicit task resume/retry are now implemented. The remaining recommendations below are proposals, not a delivery commitment.
+Research date: 26 November 2026. Updated 28 November 2026. Plan mode, saved plan versions, explicit Build, persistent stage progress, bounded per-run file reviews, selected-file restore, live per-agent output, task-level tracking, explicit task resume/retry, and isolated Git worktrees with reviewed Apply are now implemented. The remaining recommendations below are proposals, not a delivery commitment.
 
-**Current scope:** plans are revised through a new agent prompt; direct plan text editing and isolated worktree execution remain future work. Tasks now run sequentially with per-task diffs and observed check-command results. Public text and tool activity now stream at the cadence each CLI supports; token-level Codex output is not guaranteed. Reviews compare against a pre-run baseline without altering existing edits or the Git index, and can restore supported selected files when their end-of-run state still matches. See the README for limits.
+**Current scope:** plans are revised through a new agent prompt; direct plan text editing and parallel task scheduling remain future work. Builds and retries share an isolated worktree until the user applies reviewed changes. Tasks now run sequentially with per-task diffs and observed check-command results. Public text and tool activity now stream at the cadence each CLI supports; token-level Codex output is not guaranteed. Reviews compare against a pre-run baseline without altering existing edits or the Git index, and can restore supported selected files when their end-of-run state still matches. See the README for limits.
 
 Tandem's strongest direction is a workspace where specialist agents produce a reviewable result. The next step should make work easier to inspect and control before increasing the number of agents.
 
@@ -42,7 +42,7 @@ Add the plan artifact and Ask/Plan/Build permissions. Acceptance: a Plan run can
 
 ### 2. Reviewable, reversible changes
 
-Capture the starting state, including pre-existing uncommitted edits. Show the diff for this run, not just the repository's entire diff against HEAD. Selected-file restore is implemented with persistent checkpoints and later-edit conflict checks. Next add structured test results, and an explicit Apply action for changes produced in isolated workspaces.
+Capture the starting state, including pre-existing uncommitted edits. Show the diff for this run, not just the repository's entire diff against HEAD. Selected-file restore is implemented with persistent checkpoints and later-edit conflict checks. Structured test results and explicit Apply from isolated worktrees are now implemented.
 
 Snapshots must protect the user's unrelated edits and define how untracked files, ignored files, secrets, and large files are treated. A file rollback cannot undo database writes, network requests, or every shell-command side effect. Avoid presenting it as universal undo.
 
@@ -89,4 +89,4 @@ The local orchestration service owns scheduling; MCP remains the interface to ag
 
 Build a small repeatable evaluation set: a bug fix, a contained feature, a cross-layer feature, a refactor, and a research report. Compare Solo, Pair, and Team on tests passed, actual defects, manual corrections, elapsed time, provider calls, and merge conflicts. Use measured usage when available; label estimates clearly. Ship the smallest agent setup that reliably improves the result.
 
-**Recommended next milestone:** isolated execution, followed by role-based teams. An agent-count slider alone would add complexity before adding enough control.
+**Recommended next milestone:** role-based teams with parallel scheduling and explicit ownership of files. An agent-count slider alone would add complexity before adding enough control.

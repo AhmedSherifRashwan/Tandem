@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { capture } from './review.mjs';
 import { createStream, progressStream } from './stream.mjs';
+import { Worktrees } from './worktrees.mjs';
 import { Checkpoints } from './checkpoints.mjs';
 import { createPatch } from 'diff';
 import { within, runProcess, extractAnswer, agentArgs, terminateProcesses, waitForProcesses } from './core.mjs';
@@ -72,6 +73,13 @@ tool('workspace_diff', { root }, async ({ root }, context) => {
   return { diff: diff.stdout, status: status.stdout };
 });
 const checkpoints = new Checkpoints(process.env.TANDEM_CHECKPOINT_DIR);
+const worktrees = process.env.TANDEM_CHECKPOINT_DIR ? new Worktrees(path.join(process.env.TANDEM_CHECKPOINT_DIR,'worktrees')) : null;
+tool('workspace_isolation', {root,action:z.enum(['create','open','review','apply','discard']),id:z.string().optional(),reviewId:z.string().optional()}, async ({root,action,id,reviewId})=>{
+ if(!worktrees)throw new Error('Persistent storage is required for isolated worktrees.');
+ await waitForProcesses();
+ return action==='create' ? worktrees.create(root) : worktrees[action](id,root,reviewId);
+});
+
 tool('workspace_review', { root, action: z.enum(['start','finish','discard']), snapshotId: z.string().optional() }, async ({root, action, snapshotId}) => {
  if (action === 'discard') {
   let record;

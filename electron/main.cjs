@@ -48,10 +48,13 @@ function register() {
     mutation = true;
     try {
       const deleting = state.conversations.find(c => c.id === id);
+      const isolated=[...new Map((deleting?.messages || []).filter(m=>m.run?.isolation).map(m=>[m.run.isolation.id,m.run])).values()];
+      if(isolated.length){const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Cancel','Delete conversation and worktrees'],defaultId:0,cancelId:0,message:'Delete this conversation and its isolated work?',detail:'Unapplied changes in these worktrees will be permanently removed. Your original workspace will be kept.'});if(answer.response!==1)return state;}
       for (const m of deleting?.messages || []) {
         const checkpoints = [m.run?.checkpointId || m.run?.review?.checkpointId,...(m.run?.tasks || []).map(t=>t.checkpointId)].filter(Boolean);
-        for(const checkpointId of checkpoints) await call('workspace_review', { action: 'discard', root: m.run.root || m.run.review.root, snapshotId: checkpointId });
+        for(const checkpointId of checkpoints) await call('workspace_review', { action: 'discard', root: m.run.executionRoot || m.run.root || m.run.review.root, snapshotId: checkpointId });
       }
+      for(const run of isolated) await call('workspace_isolation',{root:run.root,action:'discard',id:run.isolation.id});
       state.conversations = state.conversations.filter(c => c.id !== id); await persist(); return state;
     } finally { mutation = false; }
   });
@@ -78,19 +81,41 @@ function register() {
     if (active || mutation) throw new Error('Wait for the current workspace operation to finish.');
     const message = state.conversations.flatMap(c => c.messages).find(m => m.run?.review?.checkpointId === checkpointId);
     const review = message?.run?.review;
-    if (!review || review.root !== state.workspace) throw new Error('Open this run’s original workspace before restoring.');
+    if (!review || message.run.root !== state.workspace) throw new Error('Open this run’s original workspace before restoring.');
+    if(message.run.isolation && state.conversations.flatMap(c=>c.messages).some(m=>m.run?.isolation?.id===message.run.isolation.id && m.run.isolation.status!=='ready'))throw new Error('This isolated build has entered Apply. Its review is now frozen.');
     if (!Array.isArray(files) || !files.length || files.some(name => !review.files.some(f => f.path === name && f.restorable))) throw new Error('Select supported files from this run.');
     mutation = true;
     try {
       const approval = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancel','Restore selected files'], defaultId: 0, cancelId: 0,
         message: `Restore ${files.length} selected file(s) to their pre-run state?`,
-        detail: `${files.map(name => `${review.files.find(f => f.path === name).status === 'added' ? 'Remove added file' : 'Restore prior content'}: ${name}`).join('\n')}\n\nEarlier edits are preserved. Files changed after the run are skipped. Git staging is unchanged. This does not undo commands or external side effects.` });
+        detail: `${message.run.isolation ? 'This restores files in the isolated worktree only.\n\n' : ''}${files.map(name => `${review.files.find(f => f.path === name).status === 'added' ? 'Remove added file' : 'Restore prior content'}: ${name}`).join('\n')}\n\nEarlier edits are preserved. Files changed after the run are skipped. Git staging is unchanged. This does not undo commands or external side effects.` });
       if (approval.response !== 1) return { state, results: [], cancelled: true };
       const result = await call('workspace_restore', { root: review.root, snapshotId: checkpointId, files });
       for (const item of result.results) { const file = review.files.find(f => f.path === item.path); if (item.status === 'restored') file.restoredAt = item.restoredAt; }
       await persist();
       return { state, ...result };
     } finally { mutation = false; }
+  });
+  handle('isolation', async ({runId,action})=>{
+    if(active||mutation)throw new Error('Wait for the current workspace operation to finish.');
+    if(!['review','apply'].includes(action))throw new Error('Unsupported isolation action.');
+    const chat=state.conversations.find(c=>c.messages.some(m=>m.run?.id===runId));
+    const run=chat?.messages.find(m=>m.run?.id===runId)?.run;
+    if(!run?.isolation || run.root!==state.workspace)throw new Error('Open this build’s original workspace.');
+    if(chat.messages.filter(m=>m.run?.isolation?.id===run.isolation.id).at(-1)?.run!==run)throw new Error('Use the latest attempt’s isolated review.');
+    mutation=true;
+    try{
+      if(action==='review'){run.isolation.review=await call('workspace_isolation',{root:run.root,action:'review',id:run.isolation.id});run.isolation.status='ready';}
+      else {
+        const review=run.isolation.review;if(!review)throw new Error('Review the isolated changes first.');
+        const answer=await dialog.showMessageBox(win,{type:'question',buttons:['Cancel','Apply reviewed changes'],defaultId:0,cancelId:0,message:`Apply ${review.files.length} reviewed file change(s) to your workspace?`,detail:`${run.root}\n\nFiles changed since isolation began will be skipped. Other files may still apply. Git staging is unchanged. Applying ends resume for this isolated build.`});
+        if(answer.response!==1)return state;
+        run.isolation.status='applying';await persist();
+        const result=await call('workspace_isolation',{root:run.root,action:'apply',id:run.isolation.id,reviewId:review.reviewId});
+        run.isolation.status=result.status;run.isolation.results=result.results;
+      }
+      await persist();return state;
+    }finally{mutation=false;}
   });
   handle('stop', () => active?.controller.abort());
   handle('send', async ({ id, prompt, planId, resumeRunId }) => {
@@ -108,6 +133,7 @@ function register() {
     const settings = normalizeSettings(state.settings);
     if (plan) { settings.workMode = 'chat'; settings.write = true; }
     const root = state.workspace;
+    let executionRoot=root;
     const controller = new AbortController();
     const run = { resumedFrom: resume?.run.id, tasks: resume ? structuredClone(resume.tasks) : plan ? planTasks(plan).map(t=>({...t,status:'pending',tests:t.checks.map(command=>({command,status:'not_observed'})),commands:[]})) : undefined, root, id: randomUUID(), kind: plan ? 'build' : settings.workMode, status: 'running', startedAt: new Date().toISOString(), stages: [], planId: plan?.id };
     const response = { id: randomUUID(), role: 'assistant', text: '', stages: run.stages, mode: settings.mode, run };
@@ -119,12 +145,17 @@ function register() {
     try {
       await persist();
       for(const task of run.tasks || []) broadcast({type:'task',task,runId:run.id,conversationId:id});
+      if(settings.write) {
+        broadcast({type:'activity',text:'Preparing an isolated Git worktree',conversationId:id});
+        run.isolation=await call('workspace_isolation',{root,action:resume?'open':'create',id:resume?.run.isolation?.id});
+        executionRoot=run.isolation.path;run.executionRoot=executionRoot;await persist();
+      }
       if (settings.write) {
         broadcast({ type: 'activity', text: 'Capturing the starting files for change review', conversationId: id });
-        try { snapshotId = (await call('workspace_review', { root, action: 'start' }, controller.signal)).snapshotId; run.checkpointId = snapshotId; await persist(); }
+        try { snapshotId = (await call('workspace_review', { root:executionRoot, action: 'start' }, controller.signal)).snapshotId; run.checkpointId = snapshotId; await persist(); }
         catch (e) { run.review = { root, error: e.message }; }
       }
-      response.text = await orchestrate({ prompt, messages: previous, root, ...settings, plan, resumeTasks: resume?.tasks, signal: controller.signal, call, emit: e => {
+      response.text = await orchestrate({ prompt, messages: previous, root:executionRoot, sourceRoot:root, ...settings, plan, resumeTasks: resume?.tasks, signal: controller.signal, call, emit: e => {
         const event = { ...e, runId: run.id };
         if(e.type==='task') {
           const index=run.tasks.findIndex(t=>t.id===e.task.id);
@@ -156,8 +187,12 @@ function register() {
       for (const stage of run.stages) if (['queued','running'].includes(stage.status)) { stage.status = run.status === 'cancelled' ? 'cancelled' : 'skipped'; stage.finishedAt = Date.now(); }
       if (snapshotId) {
         broadcast({ type: 'activity', text: 'Preparing the file changes for review', conversationId: id });
-        try { run.review = await call('workspace_review', { root, action: 'finish', snapshotId }); if(resume) run.review.note = 'Changes from this resume attempt only. Restore returns selected files to the start of this attempt, preserving prior attempts. ' + (run.review.note || ''); }
+        try { run.review = await call('workspace_review', { root:executionRoot, action: 'finish', snapshotId }); if(resume) run.review.note = 'Changes from this resume attempt only. Restore returns selected files to the start of this attempt, preserving prior attempts. ' + (run.review.note || ''); }
         catch (e) { run.review = { root, error: e.message }; }
+      }
+      if(run.isolation){
+        if(run.review)run.review.note='Isolated worktree only; your original workspace is unchanged. '+(run.review.note || '');
+        try{run.isolation.review=await call('workspace_isolation',{root,action:'review',id:run.isolation.id});}catch(e){run.isolation.error=e.message;}
       }
       run.finishedAt = new Date().toISOString();
       active = null; await persist(); broadcast({ type: 'done', conversationId: id });

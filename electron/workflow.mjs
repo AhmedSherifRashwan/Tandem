@@ -35,6 +35,8 @@ export function resumableRun(chat, runId, root) {
  if (!['failed','cancelled','interrupted'].includes(run.status)) throw new Error('Only a stopped or failed build can resume.');
  if (run.root!==root || plan.root!==root) throw new Error('Open the original workspace before resuming.');
  if (builds.filter(r=>r.planId===plan.id).some(r=>r.review?.files?.some(f=>f.restoredAt))) throw new Error('Files from this build were restored. Revise the plan before building again.');
+ if(!run.isolation)throw new Error('This older build ran in the original workspace. Revise the plan to start an isolated build.');
+ if(run.isolation.status!=='ready')throw new Error('This build has entered Apply. Revise the plan before building again.');
  const specs=planTasks(plan);
  if (!Array.isArray(run.tasks) || run.tasks.length!==specs.length || specs.some((t,i)=>t.id!==run.tasks[i].id)) throw new Error('Saved tasks are unavailable. Revise the plan.');
  let unfinished=false;

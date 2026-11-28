@@ -13,7 +13,7 @@ test('real MCP stdio handshake, file lifecycle, stale-write rejection and contai
  try {
   await fs.writeFile(path.join(root,'hello.txt'), 'before');
   await client.connect(new StdioClientTransport({ command: process.execPath, args:[fileURLToPath(new URL('../mcp/server.mjs', import.meta.url))], stderr:'pipe' }));
-  const list = await client.listTools(); assert.equal(list.tools.length,9);
+  const list = await client.listTools(); assert.equal(list.tools.length,10);
   const call = (name,args) => client.callTool({name,arguments:{root,...args}});
   const read = await call('workspace_read',{file:'hello.txt'}); assert.equal(JSON.parse(read.content[0].text).text,'before');
   const save = await call('workspace_write',{file:'hello.txt',previous:'before',text:'after'}); assert.ok(!save.isError); assert.match(JSON.parse(save.content[0].text).diff,/\+after/);

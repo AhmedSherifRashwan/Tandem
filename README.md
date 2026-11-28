@@ -83,23 +83,33 @@ npm run package
 
 The app bundle is written to `release/tandem/mac-arm64/Tandem.app` on Apple Silicon, or `release/tandem/mac/Tandem.app` for an Intel build. Packaging reuses the installed Electron distribution. There is no signed installer or notarized download in this initial release.
 
-## Plan → Build → Review
+## Plan → Build → Review → Apply
 
 **Chat / Plan** controls the workflow; **Normal / Deep reasoning** independently controls the amount of review.
 
 1. Select **Plan**, choose a workspace, and describe the work. Both agents inspect and propose; the final plan requests scope, assumptions, affected files, ordered tasks, dependencies, acceptance checks, and risks.
 2. Review the saved plan in chat or the report preview. **Revise plan** starts another planning prompt; the new result becomes a new version and supersedes older versions.
-3. Choose **Build this plan**. That click authorizes the latest saved version in its original workspace. Codex is the sole writer, and the approved plan is passed to execution. The composer stays in Plan mode for your next prompt. A consumed, superseded, or wrong-workspace plan cannot be built again; revise it to start a new attempt.
+3. Choose **Build this plan**. That click authorizes the latest saved version in its original workspace. Tandem creates a detached Git worktree containing your current files. Codex is the sole writer there, and the approved plan is passed to execution. The composer stays in Plan mode for your next prompt. A consumed, superseded, or wrong-workspace plan cannot be built again; revise it to start a new attempt.
 4. Follow the stage list and elapsed time. Expand stages to inspect outputs. Stop cancels pending work; it does not undo existing file changes. A run interrupted by closing the app is marked interrupted on restart and is never automatically replayed.
-5. The **Changes from this run** pane opens after a write-enabled run, even if execution fails or is stopped. Reopen it from the response's **Review this run’s changes** button. Refresh switches back to the current Git working-tree view.
+5. **Isolated changes to apply** opens after a write-enabled run, even if it fails or is stopped. Review the combined changes across retries, then choose **Apply reviewed changes** and confirm. Your original working files stay unchanged until Apply. **Review this run’s changes** still opens the attempt-specific diff and restore controls. Refresh switches back to the original working-tree view.
 
 Plan mode forces `write: false` at orchestration and rejects Plan+write requests at MCP. Claude receives only read/search tools; Codex runs in its read-only CLI sandbox with approval escalation disabled. The desktop also blocks manual file saves and Terminal commands while Plan is selected. Codex can use sandboxed read commands to inspect a project; this is not a promise that no subprocess runs. Provider-managed policies still apply.
 
-Run reviews save a private local checkpoint through MCP and persist the resulting diff with the response. They include tracked and non-ignored untracked files, preserve pre-existing changes, and do not modify Git's index. Reviews also include concurrent external edits; they cannot attribute every change exclusively to an agent. Limits: 4,000 files, 1 MB per text file, 16 MB baseline content, and 1 MB of displayed patches. Ignored files are excluded; binary, symlink, unreadable, and oversized content is flagged as omitted. Non-Git folders and interrupted runs may have no baseline. Review availability does not block execution, and unavailable reviews are shown explicitly. Selected-file restore is available for supported text files in new completed checkpoints. There is no automatic restore for older runs, incomplete checkpoints, or unsupported content.
+Run reviews save a private local checkpoint through MCP and persist the resulting diff with the response. They include tracked and non-ignored untracked files, preserve pre-existing changes, and do not modify Git's index. Reviews also include concurrent external edits; they cannot attribute every change exclusively to an agent. Limits: 4,000 files, 1 MB per text file, 16 MB baseline content, and 1 MB of displayed patches. Ignored files are excluded; binary, symlink, unreadable, and oversized content is flagged as omitted. Isolated builds require a Git repository root with an initial commit and a successful starting snapshot; setup failure never falls back to writing the original workspace. Interrupted runs may lack an attempt-specific end snapshot; resume or refresh the isolated review to inspect current work. Selected-file restore is available for supported text files in new completed checkpoints. There is no automatic restore for older runs, incomplete checkpoints, or unsupported content.
+
+### Isolated worktrees and Apply
+
+All new write-enabled agent runs—including Chat with workspace changes enabled—execute in a detached Git worktree stored under Tandem’s private application data. Sequential tasks and their retries share that worktree, so later tasks can use earlier results. New builds get separate worktrees. The original branch and index are kept unchanged; Git adds normal worktree administration metadata.
+
+The starting files include tracked files and non-ignored untracked files, carrying staged/unstaged text and deletions into isolation. Ignored files (including ignored dependencies, build outputs and `.env` files) are not copied or symlinked. Install dependencies inside the worktree when the approved task requires them. Initial copies support regular files up to 100 MB each and 512 MB total, within the review file-count limit. Repositories containing symlinks or submodules currently fail isolation explicitly.
+
+**Review isolated changes** refreshes the full diff against the start of the isolated build. **Apply reviewed changes** copies all reviewed supported text changes into the original workspace, preserving earlier edits and Git staging. It does not merge branches or create commits. Unsupported changed files, oversized patches, and protected or previously ignored paths block automatic Apply. If a destination file’s content or permissions changed since isolation began, that file is skipped; independent files can still apply. Inspect the per-file results. A changed original HEAD or stale worktree review blocks Apply. Repeated Apply uses durable receipts and does not overwrite later edits to files already applied.
+
+Apply ends resume for that worktree, including partial/conflicting applies; revise the plan to start a new isolated build. Worktrees and reviews survive restart. Deleting a conversation asks before permanently removing its worktrees, including unapplied changes. The editor and manually approved Terminal commands still act on the original workspace. Git worktrees isolate working files, not arbitrary command side effects: they share repository metadata and do not replace provider sandboxing.
 
 ### Restore selected files
 
-Open **Review this run’s changes**, select the file checkboxes, and click **Restore selected files**. The confirmation lists the selected operations. Restoring a modified or deleted file brings back its exact pre-run text and ordinary permission bits; restoring a newly added file removes it. The restored working-tree content includes your earlier unstaged edits. Staged content stays in the unchanged Git index, and unselected files are untouched.
+Open **Review this run’s changes**, select the file checkboxes, and click **Restore selected files**. The confirmation lists the selected operations. Restoring a modified or deleted file brings back its exact pre-run text and ordinary permission bits; restoring a newly added file removes it. For isolated runs this restores only files inside the worktree, not the original workspace. The restored content includes the edits present when that attempt began. Staged content stays in the unchanged Git index, and unselected files are untouched.
 
 Before restoring each file, Tandem compares its current content and permissions with the saved end-of-run state. Files changed afterward, recreated deleted files, and symlink replacements are skipped with a conflict message. Other eligible selected files can still restore. There is no force-overwrite option or automatic merge of later edits. Save or discard unsaved editor changes first and pause external writers during restore; this is a per-file operation, not an atomic transaction across the whole workspace.
 
@@ -119,7 +129,7 @@ Check matching accepts exact commands and simple shell wrappers. Compound or dif
 
 Build stops at the first unsuccessful task and leaves the rest pending. Stopping a run retains completed tasks and marks the active task cancelled. Restarting after an interrupted run marks only the active task interrupted; it never replays writes. Task history survives restart. Choose **Retry unfinished tasks** after a failure or **Resume unfinished tasks** after cancellation/interruption. Tandem skips completed tasks, retries the first unfinished task, then continues in order. Each retry collects fresh command/test evidence and instructs the writer to inspect partial work before editing. Completed-task checks are historical evidence, not rerun checks.
 
-Each attempt stays in chat history with its own changes and restore checkpoint. A resumed run’s full review covers only that attempt; restoring it preserves edits from previous attempts. Only the latest attempt of the latest plan can resume, in its original workspace. Restoring files from any attempt disables resume for that plan: revise it to account for the restored state. External edits are not automatically reconciled; review them before resuming. Completed tasks are skipped, but a retry is a new CLI invocation, not an exactly-once continuation of commands or external side effects. If all tasks finished and synthesis failed, resume retries the response without executing tasks again. Resume is explicit; parallel task execution remains future work.
+Each attempt stays in chat history with its own changes and restore checkpoint. Retries reuse the same isolated worktree. Older runs created before isolation cannot resume; revise their plan to start an isolated build. A resumed run’s full review covers only that attempt; restoring it preserves edits from previous attempts. Only the latest attempt of the latest plan can resume, in its original workspace. Restoring files from any attempt disables resume for that plan: revise it to account for the restored state. External edits are not automatically reconciled; review them before resuming. Completed tasks are skipped, but a retry is a new CLI invocation, not an exactly-once continuation of commands or external side effects. If all tasks finished and synthesis failed, resume retries the response without executing tasks again. Resume is explicit; parallel task execution remains future work.
 
 ## How the modes work
 
@@ -204,6 +214,7 @@ This project does not connect to the ChatGPT or Claude desktop applications, imp
 | `workspace_diff` | Read Git changes and working-tree status. |
 | `workspace_review` | Save a bounded checkpoint, compare files after execution, and discard linked checkpoints when deleting history. |
 | `workspace_restore` | Restore selected checkpoint files after current-state checks. The desktop supplies explicit confirmation. |
+| `workspace_isolation` | Create/reopen detached worktrees, review cumulative changes, apply reviewed text changes with conflict checks, and clean up. |
 | `workspace_command` | Execute a local command. The desktop client supplies the confirmation step. |
 
 The server uses trusted local stdio; it is not designed to be exposed as a network service. A different MCP client must implement its own user-approval policy for command execution.
@@ -257,7 +268,7 @@ npm run desktop
 | `npm test` | Backend, orchestration, filesystem and real MCP-transport tests. No model accounts required. |
 | `npm run test:ui` | Browser interaction/layout checks. Requires Google Chrome. |
 | `npm run test:desktop` | Native launch, MCP startup, temporary chat history and PDF checks. |
-| `npm run test:tasks` | Native task lifecycle, real local test exits, per-task diffs, failure stopping, retry without replaying completed tasks, cancellation and interrupted recovery with fixtures. |
+| `npm run test:tasks` | Native task lifecycle, real local test exits, per-task diffs, isolated worktrees, review/apply, retry without replaying completed tasks, cancellation and interrupted recovery with fixtures. |
 | `npm run test:stream` | Native streaming checks with isolated CLI fixtures, concurrent providers, cancellation, failure and restart. |
 | `npm run test:plan` | Native Plan/Build workflow with isolated CLI fixtures, actual file changes, failure, cancellation, restart, selected restore and later-edit conflicts. |
 | `npm run test:agents` | Live MCP requests to both providers; consumes account usage. |
@@ -296,7 +307,7 @@ Native smoke tests use temporary histories and workspaces. CI runs the build and
 
 ## Roadmap
 
-Plan mode, task-level tracking, explicit resume/retry, live per-agent output, per-run change review, and selected-file restore are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, isolated parallel workspaces, and improved context management. Those remaining items are proposals.
+Plan mode, task-level tracking, explicit resume/retry, live per-agent output, per-run change review, selected-file restore, and isolated Git worktrees with Apply are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, parallel task scheduling, and improved context management. Those remaining items are proposals.
 
 See [the brand assets and usage notes](docs/brand.md) for the Tandem logo and Mac icon.
 

@@ -19,13 +19,14 @@ Preserve these boundaries:
 
 - Agent and workspace capabilities go through MCP.
 - Plan mode stays read-only. Build resolves a saved plan ID and version in the main process, never a renderer-supplied plan body.
-- Only the explicit execution phase can give Codex workspace write access.
+- Only the explicit execution phase can give Codex write access, in an isolated worktree. Never fall back to the original workspace on isolation failure.
+- Apply must use the reviewed snapshot, preserve the original index and earlier edits, reject stale reviews, and report conflicts without overwriting later edits.
 - The renderer remains isolated from Node.js and unrestricted IPC.
 - Restore must use saved checkpoint content, reject later file edits, and leave Git staging and unselected files alone. Add regression coverage for any changes to this path.
 - Provider failures, incomplete work, and missing authentication stay visible to the user.
 - Conversation history, credentials, `.env` files, private prompts, and local build artifacts must not be committed.
 
-Useful areas for contributions include isolated task workspaces, configurable MCP servers, better context management, accessible keyboard navigation, and signing/notarization support. These are potential directions, not promised features.
+Useful areas for contributions include parallel task scheduling, configurable MCP servers, better context management, accessible keyboard navigation, and signing/notarization support. These are potential directions, not promised features.
 
 ## Reporting problems
 

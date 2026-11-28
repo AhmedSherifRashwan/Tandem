@@ -76,7 +76,7 @@ test('resume skips completed tasks, resets failed evidence and preserves the pre
  const complete=await execute({resumeTasks:saved.map(t=>({...t,status:'done'}))});assert.equal(complete.writes.length,0);assert.equal(complete.error,undefined);
 });
 test('resume authorization rejects stale attempts, wrong workspace, superseded plans and restored files',()=>{
- const plan={id:'p',root:'/work',tasks,text:'scope'},run={id:'r',planId:'p',kind:'build',root:'/work',status:'interrupted',tasks:tasks.map(t=>({...t,status:'pending'}))};
+ const plan={id:'p',root:'/work',tasks,text:'scope'},run={id:'r',planId:'p',kind:'build',isolation:{id:'isolation',status:'ready'},root:'/work',status:'interrupted',tasks:tasks.map(t=>({...t,status:'pending'}))};
  const chat={messages:[{plan},{run}]};assert.equal(resumableRun(chat,'r','/work').plan,plan);
  assert.throws(()=>resumableRun(chat,'r','/other'),/workspace/);
  run.status='complete';assert.throws(()=>resumableRun(chat,'r','/work'),/stopped/);run.status='failed';
