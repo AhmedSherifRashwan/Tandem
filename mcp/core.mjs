@@ -19,14 +19,21 @@ export async function within(root, relative = '.') {
   if (resolved !== base && !resolved.startsWith(base + path.sep)) throw new Error('Path is outside the selected workspace.');
   return resolved;
 }
-export function runProcess(command, args, { cwd, input, signal, timeout = 600_000, maxBytes = 8_000_000 } = {}) {
+export function runProcess(command, args, { cwd, input, signal, timeout = 600_000, maxBytes = 8_000_000, onLine } = {}) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, NO_COLOR: '1' };
     delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     children.add(child);
     child.once('close', () => children.delete(child));
-    let stdout = '', stderr = '', done = false;
+    let stdout = '', stderr = '', done = false, pending = '';
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+    const lines = chunk => {
+      if (!onLine) return;
+      pending += chunk;
+      let end;
+      while ((end = pending.indexOf('\n')) >= 0) { const line = pending.slice(0,end); pending = pending.slice(end+1); onLine(line); }
+    };
     const stop = () => {
       try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGTERM'); } catch {}
       const force = setTimeout(() => { if (children.has(child)) { try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGKILL'); } catch {} } }, 1500);
@@ -37,9 +44,9 @@ export function runProcess(command, args, { cwd, input, signal, timeout = 600_00
     const timer = setTimeout(() => { stop(); finish(new Error('Process timed out.')); }, timeout);
     signal?.addEventListener('abort', abort, { once: true });
     child.on('error', error => finish(new Error(`Could not start ${command}: ${error.message}`)));
-    child.stdout.on('data', chunk => { stdout += chunk; if (stdout.length > maxBytes) { stop(); finish(new Error('Output exceeded the size limit.')); } });
+    child.stdout.on('data', chunk => { if(done)return; stdout += chunk; if (stdout.length > maxBytes) { stop(); finish(new Error('Output exceeded the size limit.')); return; } try {lines(chunk);} catch(e) {stop();finish(e);} });
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-16000); });
-    child.on('close', code => finish(null, { code, stdout, stderr }));
+    child.on('close', code => { if(done)return; try {if(pending && onLine)onLine(pending);} catch(e) {finish(e);return;} finish(null, { code, stdout, stderr }); });
     child.stdin.on('error', () => {});
     child.stdin.end(input || '');
     if (signal?.aborted) abort();
@@ -62,7 +69,7 @@ export function extractAnswer(provider, output) {
 export function agentArgs(provider, { web = false, write = false } = {}) {
   if (provider === 'claude') {
     const tools = ['Read', 'Glob', 'Grep', ...(web ? ['WebSearch', 'WebFetch'] : [])].join(',');
-    return ['--print', '--output-format', 'json', '--restricted', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', tools, '--allowedTools', tools];
+    return ['--print', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--restricted', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', tools, '--allowedTools', tools];
   }
   return [...(web ? ['--search'] : []), '-a', 'never', 'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only', '-'];
 }

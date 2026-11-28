@@ -20,7 +20,7 @@ The app runs on your Mac, keeps its own chat history locally, and connects to th
 
 - **Get a unified answer.** Consult both agents independently, then synthesize their conclusions.
 - **Plan before building.** Generate a versioned, read-only implementation plan. Revise it, then explicitly choose **Build this plan**.
-- **Follow progress.** See queued/running/completed stages, elapsed time, errors and cancellation. Outcomes persist in conversation history.
+- **Follow live output.** Watch each agent’s public response text, tool activity and available command output as its CLI emits them. Stages, elapsed time, failures and partial output persist in conversation history.
 - **Review each run.** Inspect added, modified and deleted files against the starting workspace, including pre-existing uncommitted edits.
 - **Restore selected files.** Undo supported file changes from a run while preserving earlier edits. Files changed afterward are skipped instead of overwritten.
 - **Go deeper.** Let Codex critique the drafts and Claude revise the answer before synthesis.
@@ -40,7 +40,7 @@ The app runs on your Mac, keeps its own chat history locally, and connects to th
 - Installed **Claude Code** and **Codex** CLIs, with accounts that can use them.
 - Git for cloning the project and viewing workspace changes.
 
-The adapters use current CLI flags, including Claude Code's `--restricted` mode and Codex's `--ignore-user-config` / `--ignore-rules` options. Codex authentication is reused, but user config and exec-policy rules are not imported into these runs. If an older CLI rejects an option, update that CLI before continuing.
+The adapters use current CLI flags, including Claude Code's `--restricted`, `--output-format stream-json` and `--include-partial-messages` options and Codex's `--ignore-user-config` / `--ignore-rules` options. Codex authentication is reused, but user config and exec-policy rules are not imported into these runs. If an older CLI rejects an option, update that CLI before continuing.
 
 ### Install and launch
 
@@ -118,9 +118,21 @@ Independent answers run concurrently. The remaining phases run in order. Synthes
 
 **One writer:** consultation, cross-review, revision, and synthesis are read-only. When workspace changes are enabled, only the Codex execution pass receives `workspace-write`. This avoids two agents editing the same files at once. Write permission resets when the app restarts.
 
-**Visible collaboration:** stages contain the agents' task outputs, critiques, and conclusions—not hidden chain of thought. Stage progress, status, and elapsed time update live; response text appears when each invocation finishes.
+**Visible collaboration:** stages contain the agents' task outputs, critiques, and conclusions—not hidden chain of thought. Response text and selected tool activity stream through MCP progress notifications, separately for each agent and stage. Completed responses replace provisional text; failed or stopped stages retain their last received partial output.
 
 **Failure handling:** if one initial agent fails, the final response discloses that both agents did not cross-check it. If both fail, the app shows an error. A later review or execution failure is shown with completed stage outputs retained. Stopping a task cancels pending calls; changes already made on disk remain available for review.
+
+### Live output
+
+Running stages open automatically and display **Live response** plus tool activity. Claude streams public text deltas; Codex sends the item updates exposed by `codex exec --json`. Codex may buffer an answer or command output until an item finishes—Tandem does not invent token updates. Command activity includes the command, available output and exit code. Read/search activity shows the tool or query; file-change activity lists paths. The final unified response streams in its own stage too.
+
+Output follows the latest text inside each output pane. Scroll up to pause following, then choose **Follow latest output** to resume. Completed stages can be expanded in conversation history. Cancellation and failures preserve already-received partial text, clearly labelled as incomplete. Private thinking/reasoning event fields, raw initialization metadata, and arbitrary tool arguments are not displayed.
+
+The local adapters normalize provider events and send standard MCP `notifications/progress`, tied to each tool call's progress token. No additional model API or non-MCP channel is introduced. UI updates are batched at roughly 100 ms; in-progress history is saved at most once per second, then finalized when the run ends. A crash can lose the last unsaved batch.
+
+Live history is bounded: up to 120,000 response characters, the latest 30 activities, and the last 12,000 output characters per activity; the UI shows the most recent 24,000 response characters. Truncation is labelled. The existing overall CLI output limit remains. Tool events are activity reports, not proof that the task succeeded—review the final response and file diff.
+
+Provider format reference: [Codex event types](https://github.com/openai/codex/blob/main/sdk/typescript/src/events.ts) and [item types](https://github.com/openai/codex/blob/main/sdk/typescript/src/items.ts). Claude streaming flags are checked against the installed CLI's help.
 
 ## Your workspace
 
@@ -229,6 +241,7 @@ npm run desktop
 | `npm test` | Backend, orchestration, filesystem and real MCP-transport tests. No model accounts required. |
 | `npm run test:ui` | Browser interaction/layout checks. Requires Google Chrome. |
 | `npm run test:desktop` | Native launch, MCP startup, temporary chat history and PDF checks. |
+| `npm run test:stream` | Native streaming checks with isolated CLI fixtures, concurrent providers, cancellation, failure and restart. |
 | `npm run test:plan` | Native Plan/Build workflow with isolated CLI fixtures, actual file changes, failure, cancellation, restart, selected restore and later-edit conflicts. |
 | `npm run test:agents` | Live MCP requests to both providers; consumes account usage. |
 | `npm run package` | Build an unsigned macOS app bundle. |
@@ -256,7 +269,7 @@ Native smoke tests use temporary histories and workspaces. CI runs the build and
 
 ## Current limitations
 
-- Stage-level updates, not token-by-token streaming.
+- Streaming follows each CLI’s event cadence. Codex can buffer text or tool output until an item completes; there is no fabricated token stream.
 - Context is replayed from the most recent 20 messages; native provider sessions are not resumed. Large messages can still exceed context limits.
 - Custom remote MCP servers are not configurable yet.
 - The editor handles existing text files. Agents can create files during the write-enabled execution pass.
@@ -266,7 +279,7 @@ Native smoke tests use temporary histories and workspaces. CI runs the build and
 
 ## Roadmap
 
-Plan mode, stage progress, per-run change review, and selected-file restore are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, isolated parallel workspaces, and richer streaming progress. Those remaining items are proposals.
+Plan mode, live per-agent output, per-run change review, and selected-file restore are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, isolated parallel workspaces, and task-level execution tracking. Those remaining items are proposals.
 
 See [the brand assets and usage notes](docs/brand.md) for the Tandem logo and Mac icon.
 

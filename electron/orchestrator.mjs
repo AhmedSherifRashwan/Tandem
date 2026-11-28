@@ -16,11 +16,15 @@ export async function orchestrate({ prompt, messages, root, mode, web, write, wo
   const ask = async (provider, stage, text, allowWrite = false) => {
     if (signal.aborted) throw new Error('Cancelled');
     publish(provider, stage, 'running', { startedAt: Date.now() });
+    let settled = false;
     try {
-      const result = await call('agent_generate', { provider, prompt: text, root, web, workMode, write: !planning && allowWrite }, signal);
+      const result = await call('agent_generate', { provider, prompt: text, root, web, workMode, write: !planning && allowWrite }, signal, progress => {
+        if (!settled && !signal.aborted) publish(provider, stage, 'running', progress);
+      });
+      settled = true;
       publish(provider, stage, 'complete', { text: result.text, finishedAt: Date.now() });
       return result.text;
-    } catch (e) { publish(provider, stage, signal.aborted ? 'cancelled' : 'error', { text: e.message, finishedAt: Date.now() }); throw e; }
+    } catch (e) { settled = true; publish(provider, stage, signal.aborted ? 'cancelled' : 'error', { text: e.message, finishedAt: Date.now() }); throw e; }
   };
   const drafts = await Promise.allSettled([
     ask('claude', draftStage, `${context}\nRead-only consultation: do not modify files or run commands.`),

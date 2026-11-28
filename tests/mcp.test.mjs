@@ -40,3 +40,33 @@ test('MCP adapters invoke CLIs over stdin and parse both providers (test fixture
   }
  } finally {await client.close(); await fs.rm(root,{recursive:true,force:true});}
 });
+
+test('concurrent MCP calls deliver real CLI progress before results and cancel without late updates', async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'tandem-stream-'));const client=new Client({name:'stream-test',version:'1'});
+ try {
+  const bins={};
+  for(const provider of ['claude','codex']) {
+   const file=path.join(root,provider);bins[`TANDEM_${provider.toUpperCase()}_BIN`]=file;
+   const events=provider==='claude' ? [
+    {type:'stream_event',event:{type:'message_start',message:{id:'m'}}},
+    {type:'stream_event',event:{type:'content_block_delta',index:0,delta:{type:'text_delta',text:'Claude partial'}}}
+   ] : [{type:'item.updated',item:{id:'m',type:'agent_message',text:'Codex partial'}}];
+   const result=provider==='claude'?{type:'result',result:'Claude final'}:{type:'item.completed',item:{id:'m',type:'agent_message',text:'Codex final'}};
+   await fs.writeFile(file,`#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>{for(const e of ${JSON.stringify(events)})console.log(JSON.stringify(e));setTimeout(()=>console.log(JSON.stringify(${JSON.stringify(result)})),700);});`,{mode:0o755});
+  }
+  await client.connect(new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('../mcp/server.mjs',import.meta.url))],env:bins,stderr:'pipe'}));
+  const updates={claude:[],codex:[]},done={claude:false,codex:false};
+  await Promise.all(['claude','codex'].map(async provider=>{
+   const result=await client.callTool({name:'agent_generate',arguments:{provider,root,prompt:'hello'}},undefined,{onprogress:p=>{assert.equal(done[provider],false);updates[provider].push(JSON.parse(p.message));}});
+   done[provider]=true;assert.ok(!result.isError);
+  }));
+  assert.match(updates.claude[0].liveText,/Claude partial/);assert.match(updates.codex[0].liveText,/Codex partial/);
+  assert.ok(updates.claude.every(p=>!p.liveText.includes('Codex')));assert.ok(updates.codex.every(p=>!p.liveText.includes('Claude')));
+  const controller=new AbortController();let count=0;
+  await assert.rejects(client.callTool({name:'agent_generate',arguments:{provider:'codex',root,prompt:'cancel'}},undefined,{signal:controller.signal,onprogress:()=>{count++;controller.abort();}}));
+  await new Promise(r=>setTimeout(r,800));assert.equal(count,1);
+  await fs.writeFile(bins.TANDEM_CLAUDE_BIN,`#!${process.execPath}\nconsole.log(JSON.stringify({type:'system',secret:'PRIVATE_CANARY'}));process.exit(1);`,{mode:0o755});
+  const failed=await client.callTool({name:'agent_generate',arguments:{provider:'claude',root,prompt:'fail'}});
+  assert.ok(failed.isError);assert.ok(!JSON.stringify(failed).includes('PRIVATE_CANARY'));
+ } finally {await client.close();await fs.rm(root,{recursive:true,force:true});}
+});

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { capture } from './review.mjs';
+import { createStream, progressStream } from './stream.mjs';
 import { Checkpoints } from './checkpoints.mjs';
 import { createPatch } from 'diff';
 import { within, runProcess, extractAnswer, agentArgs, terminateProcesses, waitForProcesses } from './core.mjs';
@@ -23,9 +24,12 @@ tool('agent_generate', { provider: z.enum(['claude', 'codex']), prompt: z.string
   if (args.workMode === 'plan' && args.write) throw new Error('Plan mode cannot grant write access.');
   const cwd = await within(args.root);
   if (args.write && args.provider !== 'codex') throw new Error('Only Codex is the workspace writer.');
-  const r = await runProcess(process.env[`TANDEM_${args.provider.toUpperCase()}_BIN`] || process.env[`NEXUS_${args.provider.toUpperCase()}_BIN`] || args.provider, agentArgs(args.provider, args), { cwd, input: args.prompt, signal: context.signal });
+  const progress = progressStream(context);
+  let r;
+  try { r = await runProcess(process.env[`TANDEM_${args.provider.toUpperCase()}_BIN`] || process.env[`NEXUS_${args.provider.toUpperCase()}_BIN`] || args.provider, agentArgs(args.provider, args), { cwd, input: args.prompt, signal: context.signal, onLine: createStream(args.provider, progress.update) }); }
+  finally { await progress.close(); }
   if (r.code !== 0) {
-    let detail = r.stderr || r.stdout.slice(-2000);
+    let detail = 'CLI exited without a structured error. Check its installation and authentication.';
     try { extractAnswer(args.provider, r.stdout); } catch (error) { if (!error.message.includes('returned no answer')) detail = error.message; }
     throw new Error(`${args.provider} exited ${r.code}: ${detail}`);
   }

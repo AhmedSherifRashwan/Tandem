@@ -14,8 +14,11 @@ async function persist() {
   saveQueue = saveQueue.catch(() => {}).then(async () => { await fs.writeFile(stateFile + '.tmp', json, { mode: 0o600 }); await fs.rename(stateFile + '.tmp', stateFile); });
   await saveQueue;
 }
-async function call(name, args, signal) {
-  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 660000, signal });
+async function call(name, args, signal, onProgress) {
+  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 660000, signal, ...(onProgress ? { onprogress: progress => {
+    if (signal?.aborted) return;
+    try { const value = JSON.parse(progress.message); if (typeof value.liveText === 'string' && Array.isArray(value.activities)) onProgress({liveText:value.liveText, activities:value.activities, streamTruncated:value.streamTruncated===true, lastOutputAt:value.lastOutputAt}); } catch {}
+  } } : {}) });
   const text = result.content?.filter(x => x.type === 'text').map(x => x.text).join('\n');
   if (result.isError) throw new Error(text || 'MCP tool failed');
   return JSON.parse(text);
@@ -110,7 +113,7 @@ function register() {
     if (plan) plan.status = 'building';
     chat.messages.push({ id: randomUUID(), role: 'user', text: prompt }, response);
     if (chat.title === 'New conversation') chat.title = prompt.replace(/\s+/g, ' ').slice(0, 55);
-    let snapshotId;
+    let snapshotId, lastProgressSave = 0;
     try {
       await persist();
       if (settings.write) {
@@ -123,7 +126,7 @@ function register() {
         const index = run.stages.findIndex(s => s.id === e.id);
         if (index < 0) run.stages.push(event); else run.stages[index] = event;
         broadcast({ ...event, conversationId: id });
-        void persist().catch(() => {});
+        if (e.status !== 'running' || !e.lastOutputAt || Date.now()-lastProgressSave >= 1000) { lastProgressSave = Date.now(); void persist().catch(() => {}); }
       } });
       if (controller.signal.aborted) throw new Error('Cancelled');
       run.status = 'complete';

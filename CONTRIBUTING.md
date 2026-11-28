@@ -9,7 +9,7 @@ Thanks for helping improve Tandem. Small, focused changes are easiest to review.
 3. Use `npm run dev` for UI-only work, or `npm run desktop` for native features.
 4. Run `npm test` and `npm run build` before opening a pull request.
 
-UI checks use Google Chrome: `npm run test:ui`. Native checks run on macOS: `npm run test:desktop`. Run `npm run test:plan` for the Plan/Build flow with deterministic CLI fixtures; it uses temporary workspaces and needs no provider login. Live tests require authenticated Claude Code and Codex CLIs and consume provider usage; they are optional and never belong in unauthenticated CI.
+UI checks use Google Chrome: `npm run test:ui`. Native checks run on macOS: `npm run test:desktop`. Run `npm run test:plan` for the Plan/Build flow with deterministic CLI fixtures; it uses temporary workspaces and needs no provider login. Run `npm run test:stream` for native live-output checks using isolated fixtures. Live tests require authenticated Claude Code and Codex CLIs and consume provider usage; they are optional and never belong in unauthenticated CI.
 
 ## Pull requests
 
@@ -25,7 +25,7 @@ Preserve these boundaries:
 - Provider failures, incomplete work, and missing authentication stay visible to the user.
 - Conversation history, credentials, `.env` files, private prompts, and local build artifacts must not be committed.
 
-Useful areas for contributions include token streaming, configurable MCP servers, better context management, accessible keyboard navigation, and signing/notarization support. These are potential directions, not promised features.
+Useful areas for contributions include task-level tracking, configurable MCP servers, better context management, accessible keyboard navigation, and signing/notarization support. These are potential directions, not promised features.
 
 ## Reporting problems
 

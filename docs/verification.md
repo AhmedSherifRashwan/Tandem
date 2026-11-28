@@ -45,3 +45,13 @@ Run review is bounded and Git-based. It does not provide undo, exclusive attribu
 The rebuilt Apple Silicon app passes startup, MCP discovery, history, preview resizing and PDF export. Its native Plan/Build fixture test now restarts the app and MCP process before selecting a file for restore. It verifies cancellation of the confirmation, successful restoration to the exact pre-run text, the disabled restored checkbox, conflict feedback after later user edits, and removal of linked checkpoints when deleting the test conversation. All tests use temporary workspaces and history. No live model calls are needed for this filesystem feature.
 
 Restore is per-file, with current-content and permission checks. It does not merge later edits or undo external side effects. Concurrent external writers should be paused. Old runs and interrupted runs without a complete checkpoint cannot be restored automatically.
+
+## Live per-agent output — 28 November 2026
+
+28 backend tests and seven browser checks pass. Streaming coverage includes concurrent MCP progress before final results, per-call routing, split UTF-8 and trailing-line framing, Claude delta/full-message reconciliation, Codex cumulative item updates, bounded output, final-batch flushing, cancellation, late-callback rejection, hidden-reasoning filtering, and avoiding raw CLI payloads in error messages.
+
+The rebuilt Apple Silicon app passes native streaming checks with isolated CLI fixtures: both providers show response text and tool activity before completion; command output can be scrolled independently and followed again; stopped/failed runs retain partial output; and that output survives restart. Packaged Plan/Build, selected-file restore, history, MCP discovery, preview resizing, and PDF checks also pass.
+
+A live Codex read-only check delivered three MCP progress updates with public text and tool activity, and left its temporary file unchanged. Claude accepted the streaming invocation but returned its account's weekly usage-limit error; successful live Claude streaming could not be verified. Its successful streaming path is covered with representative CLI event fixtures. Live checks are opt-in (`node scripts/live-stream-check.mjs codex` or `claude`) and consume provider usage.
+
+Streaming reflects the provider CLI's event cadence. It does not expose private reasoning or manufacture token-level events. Display history is bounded and labelled when shortened; a crash may lose the last unsaved progress batch.
