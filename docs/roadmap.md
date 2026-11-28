@@ -1,8 +1,8 @@
 # Tandem: product roadmap
 
-Research date: 26 November 2026. Updated 28 November 2026. Plan mode, saved plan versions, explicit Build, persistent stage progress, bounded per-run file reviews, selected-file restore, live per-agent output, and task-level tracking are now implemented. The remaining recommendations below are proposals, not a delivery commitment.
+Research date: 26 November 2026. Updated 28 November 2026. Plan mode, saved plan versions, explicit Build, persistent stage progress, bounded per-run file reviews, selected-file restore, live per-agent output, task-level tracking, and explicit task resume/retry are now implemented. The remaining recommendations below are proposals, not a delivery commitment.
 
-**Current scope:** plans are revised through a new agent prompt; direct plan text editing, task resume and isolated worktree execution remain future work. Tasks now run sequentially with per-task diffs and observed check-command results. Public text and tool activity now stream at the cadence each CLI supports; token-level Codex output is not guaranteed. Reviews compare against a pre-run baseline without altering existing edits or the Git index, and can restore supported selected files when their end-of-run state still matches. See the README for limits.
+**Current scope:** plans are revised through a new agent prompt; direct plan text editing and isolated worktree execution remain future work. Tasks now run sequentially with per-task diffs and observed check-command results. Public text and tool activity now stream at the cadence each CLI supports; token-level Codex output is not guaranteed. Reviews compare against a pre-run baseline without altering existing edits or the Git index, and can restore supported selected files when their end-of-run state still matches. See the README for limits.
 
 Tandem's strongest direction is a workspace where specialist agents produce a reviewable result. The next step should make work easier to inspect and control before increasing the number of agents.
 
@@ -89,4 +89,4 @@ The local orchestration service owns scheduling; MCP remains the interface to ag
 
 Build a small repeatable evaluation set: a bug fix, a contained feature, a cross-layer feature, a refactor, and a research report. Compare Solo, Pair, and Team on tests passed, actual defects, manual corrections, elapsed time, provider calls, and merge conflicts. Use measured usage when available; label estimates clearly. Ship the smallest agent setup that reliably improves the result.
 
-**Recommended next milestone:** isolated execution and explicit task resume, followed by role-based teams. An agent-count slider alone would add complexity before adding enough control.
+**Recommended next milestone:** isolated execution, followed by role-based teams. An agent-count slider alone would add complexity before adding enough control.

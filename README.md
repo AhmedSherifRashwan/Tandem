@@ -117,7 +117,9 @@ A task becomes done only when the agent reports completion and all specified che
 
 Check matching accepts exact commands and simple shell wrappers. Compound or differently spelled invocations may remain **not observed**; the command log lets you inspect what actually ran. Commands are executed by Codex within its existing workspace sandbox; Tandem does not automatically run plan commands through the unrestricted Terminal tool. The command log retains up to 100 commands per task.
 
-Build stops at the first unsuccessful task and leaves the rest pending. Stopping a run retains completed tasks and marks the active task cancelled. Restarting after an interrupted run marks only the active task interrupted; it never replays writes. Task history survives restart. There is no automatic resume or parallel task execution in this release; revise the plan to account for completed work before another attempt.
+Build stops at the first unsuccessful task and leaves the rest pending. Stopping a run retains completed tasks and marks the active task cancelled. Restarting after an interrupted run marks only the active task interrupted; it never replays writes. Task history survives restart. Choose **Retry unfinished tasks** after a failure or **Resume unfinished tasks** after cancellation/interruption. Tandem skips completed tasks, retries the first unfinished task, then continues in order. Each retry collects fresh command/test evidence and instructs the writer to inspect partial work before editing. Completed-task checks are historical evidence, not rerun checks.
+
+Each attempt stays in chat history with its own changes and restore checkpoint. A resumed run’s full review covers only that attempt; restoring it preserves edits from previous attempts. Only the latest attempt of the latest plan can resume, in its original workspace. Restoring files from any attempt disables resume for that plan: revise it to account for the restored state. External edits are not automatically reconciled; review them before resuming. Completed tasks are skipped, but a retry is a new CLI invocation, not an exactly-once continuation of commands or external side effects. If all tasks finished and synthesis failed, resume retries the response without executing tasks again. Resume is explicit; parallel task execution remains future work.
 
 ## How the modes work
 
@@ -255,7 +257,7 @@ npm run desktop
 | `npm test` | Backend, orchestration, filesystem and real MCP-transport tests. No model accounts required. |
 | `npm run test:ui` | Browser interaction/layout checks. Requires Google Chrome. |
 | `npm run test:desktop` | Native launch, MCP startup, temporary chat history and PDF checks. |
-| `npm run test:tasks` | Native task lifecycle, real local test exits, per-task diffs, failure stopping, cancellation and restart with fixtures. |
+| `npm run test:tasks` | Native task lifecycle, real local test exits, per-task diffs, failure stopping, retry without replaying completed tasks, cancellation and interrupted recovery with fixtures. |
 | `npm run test:stream` | Native streaming checks with isolated CLI fixtures, concurrent providers, cancellation, failure and restart. |
 | `npm run test:plan` | Native Plan/Build workflow with isolated CLI fixtures, actual file changes, failure, cancellation, restart, selected restore and later-edit conflicts. |
 | `npm run test:agents` | Live MCP requests to both providers; consumes account usage. |
@@ -294,7 +296,7 @@ Native smoke tests use temporary histories and workspaces. CI runs the build and
 
 ## Roadmap
 
-Plan mode, task-level tracking, live per-agent output, per-run change review, and selected-file restore are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, isolated parallel workspaces, and explicit resume controls. Those remaining items are proposals.
+Plan mode, task-level tracking, explicit resume/retry, live per-agent output, per-run change review, and selected-file restore are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, isolated parallel workspaces, and improved context management. Those remaining items are proposals.
 
 See [the brand assets and usage notes](docs/brand.md) for the Tandem logo and Mac icon.
 

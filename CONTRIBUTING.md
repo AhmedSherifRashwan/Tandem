@@ -25,7 +25,7 @@ Preserve these boundaries:
 - Provider failures, incomplete work, and missing authentication stay visible to the user.
 - Conversation history, credentials, `.env` files, private prompts, and local build artifacts must not be committed.
 
-Useful areas for contributions include explicit task resume, configurable MCP servers, better context management, accessible keyboard navigation, and signing/notarization support. These are potential directions, not promised features.
+Useful areas for contributions include isolated task workspaces, configurable MCP servers, better context management, accessible keyboard navigation, and signing/notarization support. These are potential directions, not promised features.
 
 ## Reporting problems
 

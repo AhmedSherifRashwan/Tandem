@@ -24,6 +24,7 @@ for(const provider of ['claude','codex']){
  if(task.id==='a')fs.appendFileSync('a.txt',input.includes('TASK_FAIL')?'bad-a\\n':'agent-a\\n');else fs.writeFileSync('b.txt','agent-b\\n');
  emit({type:'item.started',item:{id:'test',type:'command_execution',command:task.checks[0],status:'in_progress',aggregated_output:''}});
  setTimeout(()=>{
+ const failOnce=task.id==='b' && input.includes('RETRY_B') && !fs.existsSync('.b-attempted');if(failOnce){fs.writeFileSync('.b-attempted','yes');fs.writeFileSync('b.txt','partial');}
  const r=spawnSync(process.execPath,['check-'+task.id+'.cjs'],{encoding:'utf8'});
  emit({type:'item.completed',item:{id:'test',type:'command_execution',command:task.checks[0],status:'completed',exit_code:r.status,aggregated_output:r.stdout+r.stderr}});
  finish(String.fromCharCode(96).repeat(3)+'tandem_result\\n'+JSON.stringify({status:'done',summary:'Implemented '+task.id})+'\\n'+String.fromCharCode(96).repeat(3));
@@ -58,11 +59,34 @@ try{
  await page.waitForSelector('.working',{state:'visible'});await page.waitForSelector('.working',{state:'detached',timeout:30000});
  state=await page.evaluate(()=>window.tandem.state());run=state.conversations[0].messages.at(-1).run;
  assert.deepEqual(run.tasks.map(t=>t.status),['needs_review','pending']);assert.equal(run.tasks[0].tests[0].status,'failed');assert.equal(run.tasks[0].tests[0].exitCode,1);assert.ok(run.tasks[0].review.files.length);
+ await page.getByRole('button',{name:'New conversation'}).click();await plan('RETRY_B: Update A and B.');await page.getByRole('button',{name:'Build this plan',exact:true}).click();
+ await page.waitForSelector('.working',{state:'visible'});await page.waitForSelector('.working',{state:'detached',timeout:30000});
+ state=await page.evaluate(()=>window.tandem.state());run=state.conversations[0].messages.at(-1).run;
+ assert.deepEqual(run.tasks.map(t=>t.status),['done','needs_review']);
+ const aBefore=await fs.readFile(path.join(root,'a.txt'),'utf8');const priorId=run.id;
+ await desktop.close();desktop=null;desktop=await launch();page=await desktop.firstWindow();
+ await page.getByRole('button',{name:'Retry unfinished tasks',exact:true}).click();
+ await page.waitForSelector('.working',{state:'visible'});await page.waitForSelector('.working',{state:'detached',timeout:30000});
+ state=await page.evaluate(()=>window.tandem.state());run=state.conversations[0].messages.at(-1).run;
+ assert.equal(run.resumedFrom,priorId);assert.deepEqual(run.tasks.map(t=>t.status),['done','done']);assert.equal(run.tasks[1].attempt,2);
+ assert.equal(await fs.readFile(path.join(root,'a.txt'),'utf8'),aBefore);assert.equal(run.tasks[1].tests[0].status,'passed');
+ assert.equal(state.conversations[0].messages.find(m=>m.run?.id===priorId).run.tasks[1].status,'needs_review');
+ const rejected=await page.evaluate(async id=>{try{await window.tandem.send({id:(await window.tandem.state()).conversations[0].id,prompt:'',resumeRunId:id});return false;}catch{return true;}},priorId);assert.ok(rejected);
  await page.getByRole('button',{name:'New conversation'}).click();await plan('TASK_STOP: Update A and B.');await page.getByRole('button',{name:'Build this plan',exact:true}).click();
  await expect(page.locator('.working .plan-task.running')).toContainText('Update A');
  await page.waitForFunction(()=>[...document.querySelectorAll('.working .tool-activity')].some(e=>e.textContent.includes('node check-a.cjs')));
  await page.getByRole('button',{name:'Stop response'}).click();await page.waitForSelector('.working',{state:'detached',timeout:15000});
  state=await page.evaluate(()=>window.tandem.state());run=state.conversations[0].messages.at(-1).run;
  assert.deepEqual(run.tasks.map(t=>t.status),['cancelled','pending']);assert.ok(run.tasks[0].review.files.length);
- console.log('Task desktop passed: plan task list, sequential pending/running/done transitions, real test exits, per-task diffs, failed-check stop, cancellation and restart persistence.');
+ // Recreate the durable state left by an abrupt exit during the active task.
+ await desktop.close();desktop=null;
+ const historyPath=path.join(temp,'history.json');const interrupted=JSON.parse(await fs.readFile(historyPath,'utf8'));
+ const interruptedRun=interrupted.conversations[0].messages.at(-1).run;interruptedRun.status='running';interruptedRun.tasks[0].status='running';
+ await fs.writeFile(historyPath,JSON.stringify(interrupted));
+ desktop=await launch();page=await desktop.firstWindow();await page.getByRole('button',{name:'Resume unfinished tasks',exact:true}).click();
+ await page.waitForSelector('.working',{state:'visible'});await page.waitForSelector('.working',{state:'detached',timeout:45000});
+ state=await page.evaluate(()=>window.tandem.state());run=state.conversations[0].messages.at(-1).run;
+ assert.deepEqual(run.tasks.map(t=>t.status),['done','done']);assert.equal(run.tasks[0].attempt,2);
+ assert.equal(state.conversations[0].messages.find(m=>m.run?.id===interruptedRun.id).run.status,'interrupted');
+ console.log('Task desktop passed: plan task list, sequential pending/running/done transitions, real test exits, per-task diffs, failed-check stop, cancellation, restart persistence, failed-task retry and interrupted-task resume without replaying completed work.');
 }finally{if(desktop)await desktop.close();await fs.rm(temp,{recursive:true,force:true});}

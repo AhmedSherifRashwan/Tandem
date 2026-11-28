@@ -5,7 +5,7 @@ const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 app.setName('Tandem');
 let win, client, transport, state, active, stateFile;
-let orchestrate, approvedPlan, normalizeSettings, parsePlan, planTasks;
+let orchestrate, resumableRun, approvedPlan, normalizeSettings, parsePlan, planTasks;
 let mutation = false;
 let saveQueue = Promise.resolve();
 const empty = () => ({ conversations: [], workspace: '', settings: { web: true, mode: 'normal', workMode: 'chat', write: false } });
@@ -93,21 +93,23 @@ function register() {
     } finally { mutation = false; }
   });
   handle('stop', () => active?.controller.abort());
-  handle('send', async ({ id, prompt, planId }) => {
+  handle('send', async ({ id, prompt, planId, resumeRunId }) => {
     if (active || mutation) throw new Error('Another workspace operation is running.');
     const chat = state.conversations.find(c => c.id === id);
     if (!chat) throw new Error('Conversation not found.');
     if (!state.workspace) throw new Error('Open a trusted workspace folder first.');
     // The renderer submits only an ID. Scope, version and workspace come from saved state.
-    const plan = planId ? approvedPlan(chat, planId, state.workspace) : null;
-    if (plan) prompt = `Build plan v${plan.version}: ${plan.request}`;
+    if (planId && resumeRunId) throw new Error('Choose Build or Resume.');
+    const resume = resumeRunId ? resumableRun(chat, resumeRunId, state.workspace) : null;
+    const plan = resume?.plan || (planId ? approvedPlan(chat, planId, state.workspace) : null);
+    if (plan) prompt = `${resume ? 'Resume' : 'Build'} plan v${plan.version}: ${plan.request}`;
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000) throw new Error('Enter a prompt under 100,000 characters.');
     const previous = [...chat.messages];
     const settings = normalizeSettings(state.settings);
     if (plan) { settings.workMode = 'chat'; settings.write = true; }
     const root = state.workspace;
     const controller = new AbortController();
-    const run = { tasks: plan ? planTasks(plan).map(t=>({...t,status:'pending',tests:t.checks.map(command=>({command,status:'not_observed'})),commands:[]})) : undefined, root, id: randomUUID(), kind: plan ? 'build' : settings.workMode, status: 'running', startedAt: new Date().toISOString(), stages: [], planId: plan?.id };
+    const run = { resumedFrom: resume?.run.id, tasks: resume ? structuredClone(resume.tasks) : plan ? planTasks(plan).map(t=>({...t,status:'pending',tests:t.checks.map(command=>({command,status:'not_observed'})),commands:[]})) : undefined, root, id: randomUUID(), kind: plan ? 'build' : settings.workMode, status: 'running', startedAt: new Date().toISOString(), stages: [], planId: plan?.id };
     const response = { id: randomUUID(), role: 'assistant', text: '', stages: run.stages, mode: settings.mode, run };
     active = { id, controller };
     if (plan) plan.status = 'building';
@@ -122,7 +124,7 @@ function register() {
         try { snapshotId = (await call('workspace_review', { root, action: 'start' }, controller.signal)).snapshotId; run.checkpointId = snapshotId; await persist(); }
         catch (e) { run.review = { root, error: e.message }; }
       }
-      response.text = await orchestrate({ prompt, messages: previous, root, ...settings, plan, signal: controller.signal, call, emit: e => {
+      response.text = await orchestrate({ prompt, messages: previous, root, ...settings, plan, resumeTasks: resume?.tasks, signal: controller.signal, call, emit: e => {
         const event = { ...e, runId: run.id };
         if(e.type==='task') {
           const index=run.tasks.findIndex(t=>t.id===e.task.id);
@@ -154,7 +156,7 @@ function register() {
       for (const stage of run.stages) if (['queued','running'].includes(stage.status)) { stage.status = run.status === 'cancelled' ? 'cancelled' : 'skipped'; stage.finishedAt = Date.now(); }
       if (snapshotId) {
         broadcast({ type: 'activity', text: 'Preparing the file changes for review', conversationId: id });
-        try { run.review = await call('workspace_review', { root, action: 'finish', snapshotId }); }
+        try { run.review = await call('workspace_review', { root, action: 'finish', snapshotId }); if(resume) run.review.note = 'Changes from this resume attempt only. Restore returns selected files to the start of this attempt, preserving prior attempts. ' + (run.review.note || ''); }
         catch (e) { run.review = { root, error: e.message }; }
       }
       run.finishedAt = new Date().toISOString();
@@ -191,7 +193,7 @@ app.whenReady().then(async () => {
   catch (e) { if (e.code !== 'ENOENT') { await fs.copyFile(stateFile, stateFile + `.backup-${Date.now()}`).catch(() => {}); } state = empty(); }
   // Write access is always opt-in again after restarting.
   const workflow = await import('./workflow.mjs');
-  ({ approvedPlan, normalizeSettings } = workflow);
+  ({ approvedPlan, resumableRun, normalizeSettings } = workflow);
   ({ orchestrate } = await import('./orchestrator.mjs'));
   ({parsePlan,planTasks}=await import('./tasks.mjs'));
   const { recoverRuns } = workflow;

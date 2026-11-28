@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parsePlan,validateTasks,checkResults,planTasks} from '../electron/tasks.mjs';
 import {orchestrate} from '../electron/orchestrator.mjs';
-import {recoverRuns} from '../electron/workflow.mjs';
+import {recoverRuns,resumableRun} from '../electron/workflow.mjs';
 const tasks=[{id:'a',title:'First task',description:'Implement a',dependsOn:[],checks:['npm test']},{id:'b',title:'Second task',description:'Implement b',dependsOn:['a'],checks:[]}];
 test('plan tasks require unambiguous valid structure and ordered dependencies',()=>{
  const text='The plan.\n```tandem_tasks\n'+JSON.stringify({tasks})+'\n```';
@@ -19,9 +19,9 @@ test('test results use observed exact commands, preserve failure and do not acce
  assert.deepEqual(results.map(t=>t.status),['failed','not_observed','running']);
  assert.equal(checkResults(['npm test'],[{command:'npm test',exitCode:1},{command:'npm test',exitCode:0}])[0].status,'passed');
 });
-async function execute({exitCode=0,missing=false,abort=false,report='done',finalOnly=false}={}) {
+async function execute({exitCode=0,missing=false,abort=false,report='done',finalOnly=false,resumeTasks}={}) {
  const events=[],writes=[],controller=new AbortController();let snapshots=0;
- const args={prompt:'build',messages:[],root:'/tmp',mode:'normal',web:false,write:true,plan:{version:1,text:'Approved scope',request:'Implement a and b',tasks},signal:controller.signal,emit:e=>events.push(e),call:async(name,input,_signal,onProgress)=>{
+ const args={resumeTasks,prompt:'build',messages:[],root:'/tmp',mode:'normal',web:false,write:true,plan:{version:1,text:'Approved scope',request:'Implement a and b',tasks},signal:controller.signal,emit:e=>events.push(e),call:async(name,input,_signal,onProgress)=>{
   if(name==='workspace_review') {
    if(input.action==='start')return{snapshotId:`snapshot-${++snapshots}`};
    if(input.action==='finish')return{checkpointId:input.snapshotId,files:[{path:`file-${snapshots}`,status:'modified',diff:'+change',restorable:true}]};
@@ -66,3 +66,21 @@ test('restart preserves completed tasks and marks only the active task interrupt
 });
 
 test('final MCP command evidence completes checks even when progress updates were unavailable',async()=>{const h=await execute({finalOnly:true});assert.equal(h.error,undefined);const tasks=h.events.filter(e=>e.type==='task'&&e.task.status==='done').map(e=>e.task);assert.equal(tasks[0].tests[0].status,'passed');});
+
+test('resume skips completed tasks, resets failed evidence and preserves the previous attempt',async()=>{
+ const saved=tasks.map((t,i)=>({...t,status:i?'failed':'done',summary:'saved',attempt:1,commands:[],tests:i?[]:[{command:'npm test',status:'passed'}],review:{files:[]}}));
+ const h=await execute({resumeTasks:saved});assert.equal(h.error,undefined);assert.equal(h.writes.length,1);
+ assert.match(h.writes[0],/Current task: {"id":"b"/);
+ assert.deepEqual(saved.map(t=>t.status),['done','failed']);
+ const last=h.events.filter(e=>e.type==='task').at(-1).task;assert.equal(last.status,'done');assert.equal(last.attempt,2);
+ const complete=await execute({resumeTasks:saved.map(t=>({...t,status:'done'}))});assert.equal(complete.writes.length,0);assert.equal(complete.error,undefined);
+});
+test('resume authorization rejects stale attempts, wrong workspace, superseded plans and restored files',()=>{
+ const plan={id:'p',root:'/work',tasks,text:'scope'},run={id:'r',planId:'p',kind:'build',root:'/work',status:'interrupted',tasks:tasks.map(t=>({...t,status:'pending'}))};
+ const chat={messages:[{plan},{run}]};assert.equal(resumableRun(chat,'r','/work').plan,plan);
+ assert.throws(()=>resumableRun(chat,'r','/other'),/workspace/);
+ run.status='complete';assert.throws(()=>resumableRun(chat,'r','/work'),/stopped/);run.status='failed';
+ chat.messages.push({run:{...run,id:'r2'}});assert.throws(()=>resumableRun(chat,'r','/work'),/latest attempt/);chat.messages.pop();
+ run.review={files:[{restoredAt:'today'}]};assert.throws(()=>resumableRun(chat,'r','/work'),/restored/);delete run.review;
+ chat.messages.push({plan:{...plan,id:'new'}});assert.throws(()=>resumableRun(chat,'r','/work'),/latest plan/);
+});

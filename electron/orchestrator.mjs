@@ -1,5 +1,5 @@
 import {planTasks, taskResult, checkResults} from './tasks.mjs';
-export async function orchestrate({ prompt, messages, root, mode, web, write, workMode = 'chat', plan, signal, call, emit }) {
+export async function orchestrate({ prompt, messages, root, mode, web, write, workMode = 'chat', plan, resumeTasks, signal, call, emit }) {
   const planning = workMode === 'plan';
   write = !planning && (Boolean(plan) || write);
   if (plan) prompt = `Implement this explicitly approved plan. Stay within its scope. If blocked, report the blocker instead of inventing a new scope.\nOriginal request: ${plan.request}\nApproved plan version ${plan.version}:\n${plan.text}`;
@@ -44,13 +44,17 @@ export async function orchestrate({ prompt, messages, root, mode, web, write, wo
   }
   if (mode === 'deep' && available.length < 2) { publish('codex', 'Cross-review', 'skipped'); publish('claude', 'Revision', 'skipped'); }
   if (write && plan) {
-    const tasks=planTasks(plan).map(t=>({...t,status:'pending',tests:checkResults(t.checks,[]),commands:[]}));
+    const tasks=resumeTasks ? structuredClone(resumeTasks) : planTasks(plan).map(t=>({...t,status:'pending',tests:checkResults(t.checks,[]),commands:[]}));
     const update=task=>emit({type:'task',task:structuredClone(task)});
     tasks.forEach(update);
     for (const task of tasks) {
+      if(task.status==='done') {material+=`\nPreviously completed task ${task.id}: ${task.summary}\nPrior observed tests (not rerun): ${JSON.stringify(task.tests)}`;continue;}
       if (signal.aborted) throw new Error('Cancelled');
       if(task.dependsOn.some(id=>tasks.find(t=>t.id===id)?.status!=='done')) throw new Error('A task dependency is unfinished.');
-      task.status='running';task.startedAt=Date.now();update(task);
+      const previousAttempt=task.status==='pending' ? null : {status:task.status,summary:task.summary,tests:task.tests};
+      task.attempt=(task.attempt || 0)+1;task.status='running';task.startedAt=Date.now();
+      delete task.finishedAt;delete task.review;delete task.reportedStatus;delete task.summary;delete task.checkpointId;
+      task.commands=[];task.commandsTruncated=false;task.tests=checkResults(task.checks,[]);update(task);
       const commands=new Map();let checkpointId;
       try {
         try {checkpointId=(await call('workspace_review',{root,action:'start'},signal)).snapshotId;task.checkpointId=checkpointId;update(task);}
@@ -59,6 +63,7 @@ export async function orchestrate({ prompt, messages, root, mode, web, write, wo
 You are the sole workspace writer. Execute ONLY the current approved task, preserving work from prior tasks. Do not implement later tasks. If blocked, stop and report blocked. Run each approved check as its own command, exactly as written (do not chain commands). Do not claim commands you did not run.
 Approved task list: ${JSON.stringify(tasks.map(({id,title,description,dependsOn,checks})=>({id,title,description,dependsOn,checks})))}
 Current task: ${JSON.stringify({id:task.id,title:task.title,description:task.description,checks:task.checks})}
+Previous attempt: ${JSON.stringify(previousAttempt)}. Inspect existing files first. Partial changes and external side effects may remain. Preserve user edits and completed tasks; do not blindly repeat non-idempotent operations. If existing work conflicts with the plan, report blocked. Run all current task checks again for fresh evidence.
 Prior task outcomes: ${JSON.stringify(tasks.filter(t=>t.status==='done').map(t=>({id:t.id,summary:t.summary})))}
 Consultation: ${material}
 End with a fenced tandem_result JSON block: {"status":"done|blocked|failed","summary":"what changed, acceptance checks and limitations"}. Use status done only when this task is complete.`,true,progress=>{
