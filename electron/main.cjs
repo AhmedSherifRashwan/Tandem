@@ -51,8 +51,8 @@ function register() {
       const isolated=[...new Map((deleting?.messages || []).filter(m=>m.run?.isolation).map(m=>[m.run.isolation.id,m.run])).values()];
       if(isolated.length){const answer=await dialog.showMessageBox(win,{type:'warning',buttons:['Cancel','Delete conversation and worktrees'],defaultId:0,cancelId:0,message:'Delete this conversation and its isolated work?',detail:'Unapplied changes in these worktrees will be permanently removed. Your original workspace will be kept.'});if(answer.response!==1)return state;}
       for (const m of deleting?.messages || []) {
-        const checkpoints = [m.run?.checkpointId || m.run?.review?.checkpointId,...(m.run?.tasks || []).map(t=>t.checkpointId)].filter(Boolean);
-        for(const checkpointId of checkpoints) await call('workspace_review', { action: 'discard', root: m.run.executionRoot || m.run.root || m.run.review.root, snapshotId: checkpointId });
+        const checkpoints = [{id:m.run?.checkpointId || m.run?.review?.checkpointId,root:m.run?.executionRoot || m.run?.root},...(m.run?.tasks || []).map(t=>({id:t.checkpointId,root:t.worktree?.path || m.run.executionRoot}))].filter(c=>c.id);
+        for(const checkpoint of checkpoints) await call('workspace_review', { action: 'discard', root:checkpoint.root, snapshotId:checkpoint.id });
       }
       for(const run of isolated) await call('workspace_isolation',{root:run.root,action:'discard',id:run.isolation.id});
       state.conversations = state.conversations.filter(c => c.id !== id); await persist(); return state;
@@ -79,8 +79,10 @@ function register() {
   });
   handle('restore', async ({ checkpointId, files }) => {
     if (active || mutation) throw new Error('Wait for the current workspace operation to finish.');
-    const message = state.conversations.flatMap(c => c.messages).find(m => m.run?.review?.checkpointId === checkpointId);
-    const review = message?.run?.review;
+    const message = state.conversations.flatMap(c => c.messages).find(m => m.run?.review?.checkpointId === checkpointId || m.run?.tasks?.some(t=>t.review?.checkpointId===checkpointId));
+    const task=message?.run?.tasks?.find(t=>t.review?.checkpointId===checkpointId);
+    const review = task?.review || message?.run?.review;
+    if(task && state.conversations.flatMap(c=>c.messages).some(m=>m.run?.isolation?.id===message.run.isolation.id && m.run?.tasks?.some(t=>t.id===task.id && t.integrated)))throw new Error('This task was integrated. Restore from the combined run review.');
     if (!review || message.run.root !== state.workspace) throw new Error('Open this run’s original workspace before restoring.');
     if(message.run.isolation && state.conversations.flatMap(c=>c.messages).some(m=>m.run?.isolation?.id===message.run.isolation.id && m.run.isolation.status!=='ready'))throw new Error('This isolated build has entered Apply. Its review is now frozen.');
     if (!Array.isArray(files) || !files.length || files.some(name => !review.files.some(f => f.path === name && f.restorable))) throw new Error('Select supported files from this run.');
@@ -96,16 +98,23 @@ function register() {
       return { state, ...result };
     } finally { mutation = false; }
   });
-  handle('isolation', async ({runId,action})=>{
+  handle('isolation', async ({runId,action,choices})=>{
     if(active||mutation)throw new Error('Wait for the current workspace operation to finish.');
-    if(!['review','apply'].includes(action))throw new Error('Unsupported isolation action.');
+    if(!['review','apply','resolve'].includes(action))throw new Error('Unsupported isolation action.');
     const chat=state.conversations.find(c=>c.messages.some(m=>m.run?.id===runId));
     const run=chat?.messages.find(m=>m.run?.id===runId)?.run;
     if(!run?.isolation || run.root!==state.workspace)throw new Error('Open this build’s original workspace.');
     if(chat.messages.filter(m=>m.run?.isolation?.id===run.isolation.id).at(-1)?.run!==run)throw new Error('Use the latest attempt’s isolated review.');
     mutation=true;
     try{
-      if(action==='review'){run.isolation.review=await call('workspace_isolation',{root:run.root,action:'review',id:run.isolation.id});run.isolation.status='ready';}
+      if(action==='resolve'){
+        const result=await call('workspace_isolation',{root:run.root,id:run.isolation.id,action:'collect',choices});
+        for(const task of run.tasks || [])if(result.integrated?.includes(task.id)){task.integrated=true;if(task.review){delete task.review.checkpointId;for(const f of task.review.files || [])f.restorable=false;}}
+        run.isolation.review=await call('workspace_isolation',{root:run.root,id:run.isolation.id,action:'review'});
+        if(result.conflicts.length)throw new Error('Choose a version for each supported conflict.');
+      }else if(action==='review'){
+        if(run.tasks?.length){const result=await call('workspace_isolation',{root:run.root,id:run.isolation.id,action:'collect',taskIds:[]});for(const task of run.tasks)if(result.integrated?.includes(task.id)){task.integrated=true;if(task.review){delete task.review.checkpointId;for(const f of task.review.files || [])f.restorable=false;}}}
+        run.isolation.review=await call('workspace_isolation',{root:run.root,action:'review',id:run.isolation.id});run.isolation.status='ready';}
       else {
         const review=run.isolation.review;if(!review)throw new Error('Review the isolated changes first.');
         const answer=await dialog.showMessageBox(win,{type:'question',buttons:['Cancel','Apply reviewed changes'],defaultId:0,cancelId:0,message:`Apply ${review.files.length} reviewed file change(s) to your workspace?`,detail:`${run.root}\n\nFiles changed since isolation began will be skipped. Other files may still apply. Git staging is unchanged. Applying ends resume for this isolated build.`});
@@ -155,11 +164,11 @@ function register() {
         try { snapshotId = (await call('workspace_review', { root:executionRoot, action: 'start' }, controller.signal)).snapshotId; run.checkpointId = snapshotId; await persist(); }
         catch (e) { run.review = { root, error: e.message }; }
       }
-      response.text = await orchestrate({ prompt, messages: previous, root:executionRoot, sourceRoot:root, ...settings, plan, resumeTasks: resume?.tasks, signal: controller.signal, call, emit: e => {
+      response.text = await orchestrate({ prompt, messages: previous, root:executionRoot, sourceRoot:root, ...settings, plan, resumeTasks: resume?.tasks, isolation:run.isolation, signal: controller.signal, call, emit: e => {
         const event = { ...e, runId: run.id };
         if(e.type==='task') {
           const index=run.tasks.findIndex(t=>t.id===e.task.id);
-          const important=index<0 || run.tasks[index].status!==e.task.status || run.tasks[index].checkpointId!==e.task.checkpointId;
+          const important=index<0 || run.tasks[index].status!==e.task.status || run.tasks[index].checkpointId!==e.task.checkpointId || run.tasks[index].worktree?.id!==e.task.worktree?.id;
           if(index>=0) run.tasks[index]=e.task; else run.tasks.push(e.task);
           broadcast({...event,conversationId:id});
           if(e.task.status!=='running' || Date.now()-lastProgressSave>=1000 || important) {lastProgressSave=Date.now();void persist().catch(()=>{});}

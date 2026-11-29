@@ -92,10 +92,11 @@ try {
   await page.waitForSelector('.working',{state:'detached',timeout:30000});
   state=await page.evaluate(()=>window.tandem.state());
   assert.equal(state.conversations[0].messages.at(-1).run.status,'failed');
-  assert.ok(state.conversations[0].messages.at(-1).run.review.files.length);
-  isolatedRoot=state.conversations[0].messages.at(-1).run.executionRoot;
+  assert.ok(state.conversations[0].messages.at(-1).run.tasks[0].review.files.length);
+  isolatedRoot=state.conversations[0].messages.at(-1).run.tasks[0].worktree.path;
   await fs.appendFile(path.join(isolatedRoot,'hello.txt'),'later user work\n');
-  await page.locator('.message > .review-button').last().click();
+  await page.locator('.message.assistant').last().locator('.plan-task > summary').click();
+  await page.locator('.message.assistant').last().getByRole('button',{name:'Review task changes',exact:false}).click();
   await page.getByRole('checkbox',{name:'Select hello.txt for restore'}).check();
   await page.getByRole('button',{name:'Restore selected files',exact:false}).click();
   await expect(page.locator('.restore-results')).toContainText('Later edits were left untouched');
@@ -110,7 +111,7 @@ try {
   await page.waitForSelector('.working',{state:'detached',timeout:15000});
   state=await page.evaluate(()=>window.tandem.state());
   assert.equal(state.conversations[0].messages.at(-1).run.status,'cancelled');
-  assert.ok(state.conversations[0].messages.at(-1).run.review.files.length);
+  assert.ok(state.conversations[0].messages.at(-1).run.tasks[0].review.files.length);
  }
  await desktop.close(); desktop=null;
  desktop=await launch();page=await desktop.firstWindow();await page.waitForSelector('.plan-card');

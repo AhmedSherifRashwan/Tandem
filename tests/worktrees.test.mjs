@@ -53,3 +53,31 @@ test('symlink repositories fail isolation without a writable fallback',()=>fixtu
  await fs.symlink('a',path.join(root,'link'));await assert.rejects(store.create(root),/symlinks/);assert.equal(await fs.readFile(path.join(root,'a'),'utf8'),'committed\n');
  await fs.unlink(path.join(root,'link'));const w=await store.create(root);await fs.rename(w.path,w.path+'-moved');await fs.symlink(root,w.path);await assert.rejects(store.open(w.id,root),/replaced/);
 }));
+
+test('independent task worktrees combine nonconflicting changes and dependencies inherit the combined result',()=>fixture(async({root,store})=>{
+ const build=await store.create(root),a=await store.fork(build.id,root,'a'),b=await store.fork(build.id,root,'b');
+ assert.notEqual(a.path,b.path);await fs.writeFile(path.join(a.path,'one'),'A');await fs.writeFile(path.join(b.path,'two'),'B');
+ const result=await store.collect(build.id,root,['a','b']);assert.deepEqual(result.conflicts,[]);
+ const c=await store.fork(build.id,root,'c');assert.equal(await fs.readFile(path.join(c.path,'one'),'utf8'),'A');assert.equal(await fs.readFile(path.join(c.path,'two'),'utf8'),'B');
+ await assert.rejects(fs.stat(path.join(root,'one')),/ENOENT/);
+ const review=await store.review(build.id,root);await store.apply(build.id,root,review.reviewId);assert.equal(await fs.readFile(path.join(root,'one'),'utf8'),'A');
+ await store.discard(build.id,root);await assert.rejects(fs.stat(a.path),/ENOENT/);await assert.rejects(fs.stat(b.path),/ENOENT/);
+}));
+test('conflicts persist across restart, block apply and dependent forks, and resolve only reviewed task versions',()=>fixture(async({root,store,storage})=>{
+ const build=await store.create(root),a=await store.fork(build.id,root,'a'),b=await store.fork(build.id,root,'b');
+ await fs.writeFile(path.join(a.path,'a'),'version A');await fs.writeFile(path.join(b.path,'a'),'version B');
+ let result=await store.collect(build.id,root,['a','b']);assert.equal(result.conflicts.length,1);assert.equal(await fs.readFile(path.join(build.path,'a'),'utf8'),'committed\n');
+ const restarted=new Worktrees(storage),review=await restarted.review(build.id,root);assert.equal(review.conflicts[0].options.length,2);
+ await assert.rejects(restarted.apply(build.id,root,review.reviewId),/Resolve task conflicts/);await assert.rejects(restarted.fork(build.id,root,'c'),/Resolve/);
+ await fs.writeFile(path.join(b.path,'a'),'new B');await assert.rejects(restarted.collect(build.id,root,[],{a:'b'}),/versions changed/);
+ await restarted.collect(build.id,root,[]);result=await restarted.collect(build.id,root,[],{a:'b'});assert.deepEqual(result.conflicts,[]);
+ assert.equal(await fs.readFile(path.join(build.path,'a'),'utf8'),'new B');assert.equal(await fs.readFile(path.join(a.path,'a'),'utf8'),'version A');
+ const c=await restarted.fork(build.id,root,'c');assert.equal(await fs.readFile(path.join(c.path,'a'),'utf8'),'new B');
+ assert.equal(await fs.readFile(path.join(root,'a'),'utf8'),'committed\n');
+}));
+
+test('a task named combined remains distinct from choosing the existing combined version',()=>fixture(async({root,store})=>{
+ const build=await store.create(root),a=await store.fork(build.id,root,'combined'),b=await store.fork(build.id,root,'b');
+ await fs.writeFile(path.join(a.path,'a'),'named task');await fs.writeFile(path.join(b.path,'a'),'other task');await store.collect(build.id,root,['combined','b']);
+ await store.collect(build.id,root,[],{a:'combined'});assert.equal(await fs.readFile(path.join(build.path,'a'),'utf8'),'named task');
+}));

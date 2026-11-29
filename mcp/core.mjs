@@ -7,10 +7,11 @@ export function terminateProcesses() {
   for (const child of children) { try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGTERM'); } catch {} }
 }
 
-export async function waitForProcesses() {
+export async function waitForProcesses(root) {
+ const pending=()=>[...children].some(child=>!root || child.tandemCwd===root);
  const deadline = Date.now() + 5000;
- while (children.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
- if (children.size) throw new Error('Processes are still stopping. Review the working tree after they exit.');
+ while (pending() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+ if (pending()) throw new Error('Processes are still stopping. Review the working tree after they exit.');
 }
 
 export async function within(root, relative = '.') {
@@ -24,7 +25,7 @@ export function runProcess(command, args, { cwd, input, signal, timeout = 600_00
     const env = { ...process.env, NO_COLOR: '1' };
     delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
-    children.add(child);
+    child.tandemCwd=cwd;children.add(child);
     child.once('close', () => children.delete(child));
     let stdout = '', stderr = '', done = false, pending = '';
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');

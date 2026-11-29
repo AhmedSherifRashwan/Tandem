@@ -24,3 +24,7 @@
 .task-list{border:1px solid #d8e3e3;border-radius:8px;margin:14px 0;overflow:hidden;font-size:12px}.task-list-heading{display:flex;justify-content:space-between;gap:12px;padding:12px;background:#f2f7f6}.plan-task{border-top:1px solid #e1e8e8;padding:0 12px}.plan-task>summary{display:flex;align-items:baseline;gap:12px;padding:12px 0;cursor:pointer}.task-status{color:#60757a;min-width:66px;font-size:11px;text-transform:capitalize}.plan-task.done>.task-status,.plan-task.done>summary>.task-status{color:#25704d}.plan-task.failed>summary>.task-status,.plan-task.needs_review>summary>.task-status{color:#9c542b}.plan-task.running>summary>.task-status{color:#176a7a}.plan-task p{line-height:1.6;overflow-wrap:anywhere}.plan-task pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7f7;padding:8px;font:11px/1.6 ui-monospace,monospace;max-height:180px;overflow:auto}.task-subheading{display:block;margin-top:12px}.task-test summary{display:flex;gap:10px;padding:10px 0;cursor:pointer}.task-test code{min-width:0;overflow-wrap:anywhere}.task-test summary>span{flex-shrink:0;color:#526d73}.plan-task>details{margin:8px 0}.task-list-heading>span{white-space:nowrap;color:#526d73}
 
 .plan-card > strong { display: block; margin-bottom: 6px; }
+
+.conflict-review { padding: 12px; border: 1px solid #bf8052; border-radius: 10px; margin: 12px 0; }
+.conflict-review select { max-width: 100%; padding: 8px; margin: 8px 0; }
+.conflict-review pre { max-height: 280px; overflow: auto; }

@@ -1,8 +1,8 @@
 # Tandem: product roadmap
 
-Research date: 26 November 2026. Updated 28 November 2026. Plan mode, saved plan versions, explicit Build, persistent stage progress, bounded per-run file reviews, selected-file restore, live per-agent output, task-level tracking, explicit task resume/retry, and isolated Git worktrees with reviewed Apply are now implemented. The remaining recommendations below are proposals, not a delivery commitment.
+Research date: 26 November 2026. Updated 29 November 2026. Plan mode, saved plan versions, explicit Build, persistent stage progress, bounded per-run file reviews, selected-file restore, live per-agent output, task-level tracking, explicit task resume/retry, isolated Git worktrees with reviewed Apply, and parallel task waves with conflict review are now implemented. The remaining recommendations below are proposals, not a delivery commitment.
 
-**Current scope:** plans are revised through a new agent prompt; direct plan text editing and parallel task scheduling remain future work. Builds and retries share an isolated worktree until the user applies reviewed changes. Tasks now run sequentially with per-task diffs and observed check-command results. Public text and tool activity now stream at the cadence each CLI supports; token-level Codex output is not guaranteed. Reviews compare against a pre-run baseline without altering existing edits or the Git index, and can restore supported selected files when their end-of-run state still matches. See the README for limits.
+**Current scope:** plans are revised through a new agent prompt; direct plan text editing and configurable team roles remain future work. Up to three independent tasks run in separate worktrees, with dependency scheduling and explicit whole-file conflict resolution before Apply. Task checks run in their own worktrees; combined verification requires a dependent check task. Public text and tool activity now stream at the cadence each CLI supports; token-level Codex output is not guaranteed. Reviews compare against a pre-run baseline without altering existing edits or the Git index, and can restore supported selected files when their end-of-run state still matches. See the README for limits.
 
 Tandem's strongest direction is a workspace where specialist agents produce a reviewable result. The next step should make work easier to inspect and control before increasing the number of agents.
 
@@ -89,4 +89,4 @@ The local orchestration service owns scheduling; MCP remains the interface to ag
 
 Build a small repeatable evaluation set: a bug fix, a contained feature, a cross-layer feature, a refactor, and a research report. Compare Solo, Pair, and Team on tests passed, actual defects, manual corrections, elapsed time, provider calls, and merge conflicts. Use measured usage when available; label estimates clearly. Ship the smallest agent setup that reliably improves the result.
 
-**Recommended next milestone:** role-based teams with parallel scheduling and explicit ownership of files. An agent-count slider alone would add complexity before adding enough control.
+**Recommended next milestone:** configurable team roles and better context management. An agent-count slider alone would add complexity before adding enough control.

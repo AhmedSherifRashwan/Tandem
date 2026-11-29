@@ -99,7 +99,7 @@ Run reviews save a private local checkpoint through MCP and persist the resultin
 
 ### Isolated worktrees and Apply
 
-All new write-enabled agent runs—including Chat with workspace changes enabled—execute in a detached Git worktree stored under Tandem’s private application data. Sequential tasks and their retries share that worktree, so later tasks can use earlier results. New builds get separate worktrees. The original branch and index are kept unchanged; Git adds normal worktree administration metadata.
+All new write-enabled agent runs—including Chat with workspace changes enabled—execute in a detached Git worktree stored under Tandem’s private application data. Plan builds keep a combined worktree plus a separate worktree for each task. Tasks whose dependencies are complete run in waves of up to three concurrent Codex writers. Each new task starts from the latest integrated result; retries reopen that task’s existing worktree. New builds get separate worktrees. The original branch and index are kept unchanged; Git adds normal worktree administration metadata.
 
 The starting files include tracked files and non-ignored untracked files, carrying staged/unstaged text and deletions into isolation. Ignored files (including ignored dependencies, build outputs and `.env` files) are not copied or symlinked. Install dependencies inside the worktree when the approved task requires them. Initial copies support regular files up to 100 MB each and 512 MB total, within the review file-count limit. Repositories containing symlinks or submodules currently fail isolation explicitly.
 
@@ -107,9 +107,19 @@ The starting files include tracked files and non-ignored untracked files, carryi
 
 Apply ends resume for that worktree, including partial/conflicting applies; revise the plan to start a new isolated build. Worktrees and reviews survive restart. Deleting a conversation asks before permanently removing its worktrees, including unapplied changes. The editor and manually approved Terminal commands still act on the original workspace. Git worktrees isolate working files, not arbitrary command side effects: they share repository metadata and do not replace provider sandboxing.
 
+### Parallel progress and conflict review
+
+Task cards show pending/running/done, the running count, each task’s worktree path, integration status, observed commands and test results. The planner is asked to declare every dependency and add a final integration-test task where needed. Parallel calls consume provider capacity concurrently; they do not create additional accounts or bypass quota limits.
+
+At a wave boundary, Tandem combines nonconflicting text changes from successful tasks into the combined worktree. Different whole-file versions of the same path require review, even when the changed lines do not overlap. Identical resulting content and permissions can combine automatically. No new dependent tasks start while integration is blocked.
+
+**Review isolated changes** shows **Task conflicts**, with each task’s patch. For every supported conflict, choose **Use task … version** or **Keep existing combined version**, then click **Resolve task conflicts**. This selects a whole-file result; other versions stay in their task worktrees. It changes only the combined worktree. Use **Resume unfinished tasks** to run dependents or regenerate the final response, then review and Apply separately. Refreshing the isolated review recomputes pending conflicts; changed versions invalidate old choices. Unsupported/binary changes need manual reconciliation and cannot be resolved with these controls.
+
+Apply is blocked while task conflicts are pending. If a task failed or was cancelled, its partial changes remain visible in its task review but are excluded from combined Apply; the pane lists tasks not integrated. You can apply completed work explicitly, ending resume for that build. Passing task checks do not prove the selected combined version is correct: use a dependent verification task or inspect/test it before Apply.
+
 ### Restore selected files
 
-Open **Review this run’s changes**, select the file checkboxes, and click **Restore selected files**. The confirmation lists the selected operations. Restoring a modified or deleted file brings back its exact pre-run text and ordinary permission bits; restoring a newly added file removes it. For isolated runs this restores only files inside the worktree, not the original workspace. The restored content includes the edits present when that attempt began. Staged content stays in the unchanged Git index, and unselected files are untouched.
+Open **Review this run’s changes**, select the file checkboxes, and click **Restore selected files**. The confirmation lists the selected operations. Restoring a modified or deleted file brings back its exact pre-run text and ordinary permission bits; restoring a newly added file removes it. For isolated runs this restores only files inside the reviewed worktree, not the original workspace. Failed or cancelled tasks retain task-specific restore controls. After successful integration, restore from the combined run review instead; task snapshots remain historical evidence. The restored content includes the edits present when that attempt began. Staged content stays in the unchanged Git index, and unselected files are untouched.
 
 Before restoring each file, Tandem compares its current content and permissions with the saved end-of-run state. Files changed afterward, recreated deleted files, and symlink replacements are skipped with a conflict message. Other eligible selected files can still restore. There is no force-overwrite option or automatic merge of later edits. Save or discard unsaved editor changes first and pause external writers during restore; this is a per-file operation, not an atomic transaction across the whole workspace.
 
@@ -119,7 +129,7 @@ Checkpoints live in `~/Library/Application Support/Tandem/checkpoints/` with pri
 
 ### Track plan tasks
 
-New plans include 1–12 ordered tasks, with scope, dependencies and up to eight exact check commands per task. Expand **Planned tasks** before choosing Build to review that scope and those checks. Build runs one Codex writer at a time, one task per invocation. Existing plans without task data remain usable as a single legacy task; revise them for a more detailed breakdown.
+New plans include 1–12 ordered tasks, with scope, dependencies and up to eight exact check commands per task. Expand **Planned tasks** before choosing Build to review that scope and those checks. Build runs up to three independent Codex tasks concurrently, one writer per task worktree and one task per invocation. Declared dependencies determine scheduling; tasks wait until the current wave has finished and its successful changes have integrated. Existing plans without task data remain usable as a single legacy task; revise them for a more detailed breakdown.
 
 The **Task progress** panel shows pending, running and done, plus blocked, failed, needs review, cancelled or interrupted when applicable. Each task keeps its summary, observed commands, check results and a **Review task changes** button. Task diffs compare the workspace immediately before and after that task, including concurrent external edits. They are historical comparisons; use the full run review for selected-file restore.
 
@@ -127,9 +137,9 @@ A task becomes done only when the agent reports completion and all specified che
 
 Check matching accepts exact commands and simple shell wrappers. Compound or differently spelled invocations may remain **not observed**; the command log lets you inspect what actually ran. Commands are executed by Codex within its existing workspace sandbox; Tandem does not automatically run plan commands through the unrestricted Terminal tool. The command log retains up to 100 commands per task.
 
-Build stops at the first unsuccessful task and leaves the rest pending. Stopping a run retains completed tasks and marks the active task cancelled. Restarting after an interrupted run marks only the active task interrupted; it never replays writes. Task history survives restart. Choose **Retry unfinished tasks** after a failure or **Resume unfinished tasks** after cancellation/interruption. Tandem skips completed tasks, retries the first unfinished task, then continues in order. Each retry collects fresh command/test evidence and instructs the writer to inspect partial work before editing. Completed-task checks are historical evidence, not rerun checks.
+If a task fails, its already-running peers finish and successful peer changes are integrated; no new wave starts. Dependents and remaining tasks stay pending. Stopping a run retains completed tasks and marks the active task cancelled. Restarting after an interrupted run marks only the active task interrupted; it never replays writes. Task history survives restart. Choose **Retry unfinished tasks** after a failure or **Resume unfinished tasks** after cancellation/interruption. Tandem skips completed tasks, retries unfinished tasks whose dependencies are complete, then continues in dependency order. Each retry collects fresh command/test evidence and instructs the writer to inspect partial work before editing. Completed-task checks are historical evidence, not rerun checks.
 
-Each attempt stays in chat history with its own changes and restore checkpoint. Retries reuse the same isolated worktree. Older runs created before isolation cannot resume; revise their plan to start an isolated build. A resumed run’s full review covers only that attempt; restoring it preserves edits from previous attempts. Only the latest attempt of the latest plan can resume, in its original workspace. Restoring files from any attempt disables resume for that plan: revise it to account for the restored state. External edits are not automatically reconciled; review them before resuming. Completed tasks are skipped, but a retry is a new CLI invocation, not an exactly-once continuation of commands or external side effects. If all tasks finished and synthesis failed, resume retries the response without executing tasks again. Resume is explicit; parallel task execution remains future work.
+Each attempt stays in chat history with its own changes and restore checkpoint. Retries reuse each unfinished task’s own worktree; completed independent peers are not rerun, even if an earlier-listed task failed. Older runs created before isolation cannot resume; revise their plan to start an isolated build. A resumed run’s full review covers only that attempt; restoring it preserves edits from previous attempts. Only the latest attempt of the latest plan can resume, in its original workspace. Restoring files from any attempt disables resume for that plan: revise it to account for the restored state. External edits are not automatically reconciled; review them before resuming. Completed tasks are skipped, but a retry is a new CLI invocation, not an exactly-once continuation of commands or external side effects. If all tasks finished and synthesis failed, resume retries the response without executing tasks again. Resume is explicit. Task results reflect tests in individual worktrees; include a final dependent verification task to test the combined result, especially after conflict resolution.
 
 ## How the modes work
 
@@ -142,7 +152,7 @@ Each attempt stays in chat history with its own changes and restore checkpoint. 
 
 Independent answers run concurrently. The remaining phases run in order. Synthesis uses Claude when its initial response succeeds, otherwise the available Codex response.
 
-**One writer:** consultation, cross-review, revision, and synthesis are read-only. When workspace changes are enabled, only the Codex execution passes receive `workspace-write`. This avoids two agents editing the same files at once. Write permission resets when the app restarts.
+**Separate writers:** consultation, cross-review, revision, and synthesis are read-only. Only Codex task execution receives `workspace-write`. Up to three plan tasks can write concurrently, each in its own worktree; no two tasks write into the same working directory. Chat execution remains one writer. Write permission resets when the app restarts.
 
 **Visible collaboration:** stages contain the agents' task outputs, critiques, and conclusions—not hidden chain of thought. Response text and selected tool activity stream through MCP progress notifications, separately for each agent and stage. Completed responses replace provisional text; failed or stopped stages retain their last received partial output.
 
@@ -268,6 +278,7 @@ npm run desktop
 | `npm test` | Backend, orchestration, filesystem and real MCP-transport tests. No model accounts required. |
 | `npm run test:ui` | Browser interaction/layout checks. Requires Google Chrome. |
 | `npm run test:desktop` | Native launch, MCP startup, temporary chat history and PDF checks. |
+| `npm run test:parallel` | Native concurrent writers, persistent conflict review, dependent verification, resume and Apply with fixtures. |
 | `npm run test:tasks` | Native task lifecycle, real local test exits, per-task diffs, isolated worktrees, review/apply, retry without replaying completed tasks, cancellation and interrupted recovery with fixtures. |
 | `npm run test:stream` | Native streaming checks with isolated CLI fixtures, concurrent providers, cancellation, failure and restart. |
 | `npm run test:plan` | Native Plan/Build workflow with isolated CLI fixtures, actual file changes, failure, cancellation, restart, selected restore and later-edit conflicts. |
@@ -307,7 +318,7 @@ Native smoke tests use temporary histories and workspaces. CI runs the build and
 
 ## Roadmap
 
-Plan mode, task-level tracking, explicit resume/retry, live per-agent output, per-run change review, selected-file restore, and isolated Git worktrees with Apply are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, parallel task scheduling, and improved context management. Those remaining items are proposals.
+Plan mode, task-level tracking, explicit resume/retry, live per-agent output, per-run change review, selected-file restore, isolated Git worktrees with Apply, and dependency-aware parallel task execution with conflict review are implemented. [Read the remaining roadmap](docs/roadmap.md): role-based teams, more flexible team roles and improved context management. Those remaining items are proposals.
 
 See [the brand assets and usage notes](docs/brand.md) for the Tandem logo and Mac icon.
 

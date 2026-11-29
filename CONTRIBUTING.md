@@ -9,7 +9,7 @@ Thanks for helping improve Tandem. Small, focused changes are easiest to review.
 3. Use `npm run dev` for UI-only work, or `npm run desktop` for native features.
 4. Run `npm test` and `npm run build` before opening a pull request.
 
-UI checks use Google Chrome: `npm run test:ui`. Native checks run on macOS: `npm run test:desktop`. Run `npm run test:plan` for the Plan/Build flow with deterministic CLI fixtures; it uses temporary workspaces and needs no provider login. Run `npm run test:tasks` for task state transitions, real fixture test commands and per-task change review. Run `npm run test:stream` for native live-output checks using isolated fixtures. Live tests require authenticated Claude Code and Codex CLIs and consume provider usage; they are optional and never belong in unauthenticated CI.
+UI checks use Google Chrome: `npm run test:ui`. Native checks run on macOS: `npm run test:desktop`. Run `npm run test:plan` for the Plan/Build flow with deterministic CLI fixtures; it uses temporary workspaces and needs no provider login. Run `npm run test:parallel` for concurrent task worktrees, conflict choices, dependency verification and Apply. Run `npm run test:tasks` for task state transitions, real fixture test commands and per-task change review. Run `npm run test:stream` for native live-output checks using isolated fixtures. Live tests require authenticated Claude Code and Codex CLIs and consume provider usage; they are optional and never belong in unauthenticated CI.
 
 ## Pull requests
 
@@ -23,10 +23,11 @@ Preserve these boundaries:
 - Apply must use the reviewed snapshot, preserve the original index and earlier edits, reject stale reviews, and report conflicts without overwriting later edits.
 - The renderer remains isolated from Node.js and unrestricted IPC.
 - Restore must use saved checkpoint content, reject later file edits, and leave Git staging and unselected files alone. Add regression coverage for any changes to this path.
+- Parallel tasks must use distinct worktrees, obey dependency barriers and stop new waves after failure. Conflicts must block Apply until explicitly resolved.
 - Provider failures, incomplete work, and missing authentication stay visible to the user.
 - Conversation history, credentials, `.env` files, private prompts, and local build artifacts must not be committed.
 
-Useful areas for contributions include parallel task scheduling, configurable MCP servers, better context management, accessible keyboard navigation, and signing/notarization support. These are potential directions, not promised features.
+Useful areas for contributions include configurable team roles, configurable MCP servers, better context management, accessible keyboard navigation, and signing/notarization support. These are potential directions, not promised features.
 
 ## Reporting problems
 

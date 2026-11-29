@@ -34,16 +34,15 @@ export function resumableRun(chat, runId, root) {
  if (builds.filter(r=>r.planId===plan.id).at(-1)!==run) throw new Error('Resume the latest attempt, not an older run.');
  if (!['failed','cancelled','interrupted'].includes(run.status)) throw new Error('Only a stopped or failed build can resume.');
  if (run.root!==root || plan.root!==root) throw new Error('Open the original workspace before resuming.');
- if (builds.filter(r=>r.planId===plan.id).some(r=>r.review?.files?.some(f=>f.restoredAt))) throw new Error('Files from this build were restored. Revise the plan before building again.');
+ if (builds.filter(r=>r.planId===plan.id).some(r=>r.review?.files?.some(f=>f.restoredAt) || r.tasks?.some(t=>t.review?.files?.some(f=>f.restoredAt)))) throw new Error('Files from this build were restored. Revise the plan before building again.');
  if(!run.isolation)throw new Error('This older build ran in the original workspace. Revise the plan to start an isolated build.');
  if(run.isolation.status!=='ready')throw new Error('This build has entered Apply. Revise the plan before building again.');
  const specs=planTasks(plan);
  if (!Array.isArray(run.tasks) || run.tasks.length!==specs.length || specs.some((t,i)=>t.id!==run.tasks[i].id)) throw new Error('Saved tasks are unavailable. Revise the plan.');
- let unfinished=false;
+
  const tasks=specs.map((spec,i)=>{
   const task=run.tasks[i];
-  if(task.status!=='done') unfinished=true;
-  else if(unfinished) throw new Error('Saved task order is inconsistent. Revise the plan.');
+  if(task.status==='done' && spec.dependsOn.some(id=>run.tasks.find(t=>t.id===id)?.status!=='done'))throw new Error('Saved task dependencies are inconsistent. Revise the plan.');
   return {...structuredClone(task),...spec,attempt:task.attempt ?? (task.status==='pending' ? 0 : 1),carriedForward:task.status==='done'};
  });
  return {plan,run,tasks};

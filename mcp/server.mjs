@@ -74,10 +74,10 @@ tool('workspace_diff', { root }, async ({ root }, context) => {
 });
 const checkpoints = new Checkpoints(process.env.TANDEM_CHECKPOINT_DIR);
 const worktrees = process.env.TANDEM_CHECKPOINT_DIR ? new Worktrees(path.join(process.env.TANDEM_CHECKPOINT_DIR,'worktrees')) : null;
-tool('workspace_isolation', {root,action:z.enum(['create','open','review','apply','discard']),id:z.string().optional(),reviewId:z.string().optional()}, async ({root,action,id,reviewId})=>{
+tool('workspace_isolation', {root,action:z.enum(['create','open','review','apply','discard','fork','collect']),id:z.string().optional(),reviewId:z.string().optional(),taskId:z.string().optional(),taskIds:z.array(z.string()).optional(),choices:z.record(z.string(),z.string()).optional()}, async ({root,action,id,reviewId,taskId,taskIds,choices})=>{
  if(!worktrees)throw new Error('Persistent storage is required for isolated worktrees.');
  await waitForProcesses();
- return action==='create' ? worktrees.create(root) : worktrees[action](id,root,reviewId);
+ return action==='create' ? worktrees.create(root) : action==='fork' ? worktrees.fork(id,root,taskId) : action==='collect' ? worktrees.collect(id,root,taskIds,choices) : worktrees[action](id,root,reviewId);
 });
 
 tool('workspace_review', { root, action: z.enum(['start','finish','discard']), snapshotId: z.string().optional() }, async ({root, action, snapshotId}) => {
@@ -92,7 +92,7 @@ tool('workspace_review', { root, action: z.enum(['start','finish','discard']), s
   const snapshot = await capture(canonical);
   return { snapshotId: await checkpoints.start(snapshot), omitted: snapshot.omitted };
  }
- await waitForProcesses();
+ await waitForProcesses(canonical);
  return checkpoints.finish(snapshotId, await capture(canonical));
 });
 tool('workspace_restore', { root, snapshotId: z.string(), files: z.array(z.string()).min(1).max(4000) }, async ({root,snapshotId,files}) => {
